@@ -10,6 +10,7 @@ import (
 
 	"github.com/AdguardTeam/AdGuardDNS/internal/agdhttp"
 	"github.com/AdguardTeam/AdGuardDNS/internal/agdnet"
+	"github.com/AdguardTeam/AdGuardDNS/internal/errcoll"
 	"github.com/AdguardTeam/golibs/container"
 	"github.com/AdguardTeam/golibs/errors"
 	"github.com/AdguardTeam/golibs/netutil/httputil"
@@ -27,6 +28,7 @@ type Service struct {
 
 	certValidator CertificateValidator
 
+	errColl        errcoll.InterfaceHTTP
 	dnsCheck       http.Handler
 	staticContent  http.Handler
 	wellKnownProxy http.Handler
@@ -45,43 +47,12 @@ type Service struct {
 	safeBrowsing    []*server
 }
 
-// New returns a new properly initialized *Service.  If c is nil, svc is a nil
-// *Service that only serves a simple plain-text 404 page.  The service must be
-// refreshed with [Service.Refresh] before use.
+// New returns a new properly initialized *Service.  c must be valid.  The
+// service must be refreshed with [Service.Refresh] before use.
 func New(c *Config) (svc *Service) {
-	if c == nil {
-		return nil
-	}
-
-	adultBlockingBPS := newBlockPageServer(
-		c.AdultBlocking,
-		c.Logger,
-		c.Metrics,
-		ServerGroupAdultBlockingPage,
-	)
-	generalBlockingBPS := newBlockPageServer(
-		c.GeneralBlocking,
-		c.Logger,
-		c.Metrics,
-		ServerGroupGeneralBlockingPage,
-	)
-	safeBrowsingBPS := newBlockPageServer(
-		c.SafeBrowsing,
-		c.Logger,
-		c.Metrics,
-		ServerGroupSafeBrowsingPage,
-	)
-
-	adultBlocking := newBlockPageServers(c.Logger, adultBlockingBPS, c.Timeout, c.ListenConfig)
-	generalBlocking := newBlockPageServers(c.Logger, generalBlockingBPS, c.Timeout, c.ListenConfig)
-	safeBrowsing := newBlockPageServers(c.Logger, safeBrowsingBPS, c.Timeout, c.ListenConfig)
-
 	svc = &Service{
-		logger: c.Logger,
-
-		adultBlockingBPS:   adultBlockingBPS,
-		generalBlockingBPS: generalBlockingBPS,
-		safeBrowsingBPS:    safeBrowsingBPS,
+		logger:  c.Logger,
+		errColl: c.ErrColl,
 
 		certValidator: c.CertificateValidator,
 
@@ -92,11 +63,9 @@ func New(c *Config) (svc *Service) {
 
 		error404: c.Error404,
 		error500: c.Error500,
-
-		adultBlocking:   adultBlocking,
-		generalBlocking: generalBlocking,
-		safeBrowsing:    safeBrowsing,
 	}
+
+	svc.initBlockPages(c)
 
 	if c.RootRedirectURL != nil {
 		// Use a string to prevent allocation of a string on every call to the
@@ -104,7 +73,9 @@ func New(c *Config) (svc *Service) {
 		svc.rootRedirectURL = c.RootRedirectURL.String()
 	}
 
-	svc.setLinkedIP(c)
+	errcollMw := errcoll.NewMiddleware(svc.errColl)
+
+	svc.setLinkedIP(c, errcollMw)
 
 	for _, b := range c.NonDoHBind {
 		addr := b.Addr.(agdnet.BindConfigAddrDefault)
@@ -112,8 +83,9 @@ func New(c *Config) (svc *Service) {
 		// TODO(f.setrakov): Create middlewares only once and reuse them.
 		h := httputil.Wrap(
 			svc,
-			httputil.ServerHeaderMiddleware(agdhttp.UserAgent()),
 			httputil.NewRequestIDMiddleware(),
+			errcollMw,
+			httputil.ServerHeaderMiddleware(agdhttp.UserAgent()),
 			httputil.NewLogMiddleware(logger, slog.LevelDebug),
 		)
 
@@ -131,8 +103,40 @@ func New(c *Config) (svc *Service) {
 	return svc
 }
 
-// setLinkedIP sets the linked-IP and well-known URL proxy handlers.
-func (svc *Service) setLinkedIP(c *Config) {
+// initBlockPages initializes the block page servers and their corresponding
+// server instances for svc.  c must be non-nil and valid.
+func (svc *Service) initBlockPages(c *Config) {
+	blockPages := []struct {
+		bps   **blockPageServer
+		srvs  *[]*server
+		conf  *BlockPageServerConfig
+		group ServerGroup
+	}{{
+		bps:   &svc.adultBlockingBPS,
+		srvs:  &svc.adultBlocking,
+		conf:  c.AdultBlocking,
+		group: ServerGroupAdultBlockingPage,
+	}, {
+		bps:   &svc.generalBlockingBPS,
+		srvs:  &svc.generalBlocking,
+		conf:  c.GeneralBlocking,
+		group: ServerGroupGeneralBlockingPage,
+	}, {
+		bps:   &svc.safeBrowsingBPS,
+		srvs:  &svc.safeBrowsing,
+		conf:  c.SafeBrowsing,
+		group: ServerGroupSafeBrowsingPage,
+	}}
+
+	for _, bp := range blockPages {
+		*bp.bps = newBlockPageServer(bp.conf, c.Logger, c.Metrics, bp.group)
+		*bp.srvs = newBlockPageServers(c.Logger, *bp.bps, c.Timeout, c.ListenConfig, c.ErrColl)
+	}
+}
+
+// setLinkedIP sets the linked-IP and well-known URL proxy handlers.  c must be
+// non-nil and valid.  errcollMw must not be nil.
+func (svc *Service) setLinkedIP(c *Config, errcollMw *errcoll.Middleware) {
 	l := c.LinkedIP
 	if l == nil {
 		svc.wellKnownProxy = http.NotFoundHandler()
@@ -153,6 +157,7 @@ func (svc *Service) setLinkedIP(c *Config) {
 				timeout:       c.Timeout,
 			}),
 			httputil.NewRequestIDMiddleware(),
+			errcollMw,
 			httputil.NewLogMiddleware(logger, slog.LevelDebug),
 		)
 
@@ -192,15 +197,11 @@ func (svc *Service) setLinkedIP(c *Config) {
 var _ service.Interface = (*Service)(nil)
 
 // Start implements the [service.Interface] interface for *Service.  It starts
-// serving all endpoints but does not wait for them to actually go online.  svc
-// may be nil.  err is always nil; if any endpoint fails to start, it panics.
+// serving all endpoints but does not wait for them to actually go online.  err
+// is always nil; if any endpoint fails to start, it panics.
 //
 // TODO(a.garipov): Wait for the services to go online.
 func (svc *Service) Start(ctx context.Context) (err error) {
-	if svc == nil {
-		return nil
-	}
-
 	svc.logger.InfoContext(ctx, "starting")
 	defer svc.logger.InfoContext(ctx, "started")
 
@@ -232,13 +233,8 @@ func (svc *Service) Start(ctx context.Context) (err error) {
 	return nil
 }
 
-// Shutdown implements the [service.Interface] interface for *Service.  svc may
-// be nil.
+// Shutdown implements the [service.Interface] interface for *Service.
 func (svc *Service) Shutdown(ctx context.Context) (err error) {
-	if svc == nil {
-		return nil
-	}
-
 	svc.logger.InfoContext(ctx, "shutting down")
 	defer svc.logger.InfoContext(ctx, "shut down")
 
@@ -286,13 +282,8 @@ func shutdownServers(ctx context.Context, srvs []*server, g ServerGroup) (err er
 // type check
 var _ service.Refresher = (*Service)(nil)
 
-// Refresh implements the [service.Refresher] interface for *Service.  svc may
-// be nil.
+// Refresh implements the [service.Refresher] interface for *Service.
 func (svc *Service) Refresh(ctx context.Context) (err error) {
-	if svc == nil {
-		return nil
-	}
-
 	svc.logger.InfoContext(ctx, "refresh started")
 	defer svc.logger.InfoContext(ctx, "refresh finished")
 
@@ -313,7 +304,9 @@ func (svc *Service) Refresh(ctx context.Context) (err error) {
 	return errors.Join(errs...)
 }
 
-// Handler returns a handler that wraps svc with [httputil.LogMiddleware].
+// Handler returns a handler that wraps svc with [httputil.RequestIDMiddleware],
+// [errcoll.Middleware], [httputil.ServerHeaderMiddleware] and
+// [httputil.LogMiddleware] middlewares.
 //
 // TODO(a.garipov):  Ensure logging in module dnssvc and remove this crutch.
 func (svc *Service) Handler() (h http.Handler) {
@@ -322,8 +315,9 @@ func (svc *Service) Handler() (h http.Handler) {
 
 	return httputil.Wrap(
 		svc,
-		httputil.ServerHeaderMiddleware(agdhttp.UserAgent()),
 		httputil.NewRequestIDMiddleware(),
+		errcoll.NewMiddleware(svc.errColl),
+		httputil.ServerHeaderMiddleware(agdhttp.UserAgent()),
 		httputil.NewLogMiddleware(logger, slog.LevelDebug),
 	)
 }

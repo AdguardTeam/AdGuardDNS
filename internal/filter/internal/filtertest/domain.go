@@ -35,6 +35,7 @@ func NewDomainFilter(tb testing.TB, data string) (f *domain.Filter) {
 		CacheCount:       CacheCount,
 		MaxSize:          FilterMaxSize,
 		SubDomainNum:     SubDomainNum,
+		CacheEnabled:     true,
 	})
 
 	require.NoError(tb, err)

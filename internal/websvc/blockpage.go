@@ -16,6 +16,7 @@ import (
 	"github.com/AdguardTeam/AdGuardDNS/internal/agdhttp"
 	"github.com/AdguardTeam/AdGuardDNS/internal/agdnet"
 	"github.com/AdguardTeam/AdGuardDNS/internal/dnsserver/netext"
+	"github.com/AdguardTeam/AdGuardDNS/internal/errcoll"
 	"github.com/AdguardTeam/golibs/errors"
 	"github.com/AdguardTeam/golibs/httphdr"
 	"github.com/AdguardTeam/golibs/logutil/slogutil"
@@ -105,12 +106,13 @@ func (srv *blockPageServer) Refresh(ctx context.Context) (err error) {
 }
 
 // newBlockPageServers is a helper function that converts a *blockPageServer
-// into HTTP servers.  baseLogger and listenConfig must not be nil.
+// into HTTP servers.  baseLogger, listenConfig, and errColl must not be nil.
 func newBlockPageServers(
 	baseLogger *slog.Logger,
 	srv *blockPageServer,
 	timeout time.Duration,
 	listenConfig netext.ListenConfig,
+	errColl errcoll.InterfaceHTTP,
 ) (srvs []*server) {
 	if srv == nil {
 		return nil
@@ -118,6 +120,7 @@ func newBlockPageServers(
 
 	srvHdrMw := httputil.ServerHeaderMiddleware(agdhttp.UserAgent())
 	reqIDMw := httputil.NewRequestIDMiddleware()
+	errcollMw := errcoll.NewMiddleware(errColl)
 	handler := srv.blockPageHandler()
 
 	for _, b := range srv.bind {
@@ -125,8 +128,9 @@ func newBlockPageServers(
 		logger := baseLogger.With(loggerKeyGroup, srv.group)
 		h := httputil.Wrap(
 			handler,
-			srvHdrMw,
 			reqIDMw,
+			errcollMw,
+			srvHdrMw,
 			httputil.NewLogMiddleware(logger, slog.LevelDebug),
 		)
 

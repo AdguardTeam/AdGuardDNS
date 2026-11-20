@@ -72,7 +72,8 @@ type Config struct {
 	// not be nil.
 	MessageTap messagetap.Interface
 
-	// NonDNS is the handler for non-DNS HTTP requests.  It must not be nil.
+	// NonDNS is the handler for non-DNS HTTP requests.  If nil, such requests
+	// will be served with a default handler.
 	NonDNS http.Handler
 
 	// PrometheusRegisterer is used to register Prometheus metrics.  It must not
@@ -92,9 +93,8 @@ type Config struct {
 }
 
 // NewListenerFunc is the type for DNS listener constructors.  srv and baseConf
-// must not be nil, nonDNS must not be nil if srv.Protocol is [agd.ProtoDoH],
-// bindConfig must not be nil if srv.Protocol is [agd.ProtoDoH], [agd.ProtoDoT]
-// or [agd.ProtoDoQ].
+// must not be nil, bindConfig must not be nil if srv.Protocol is
+// [agd.ProtoDoH], [agd.ProtoDoT] or [agd.ProtoDoQ].
 type NewListenerFunc func(
 	srv *agd.Server,
 	baseConf *dnsserver.ConfigBase,

@@ -77,7 +77,8 @@ type Default struct {
 
 	domainFilterSubDomainNum uint
 
-	serviceResCacheEnabled bool
+	categoryDomainsResCacheEnabled bool
+	serviceResCacheEnabled         bool
 }
 
 // domainFilters is convenient alias for a category ID to filter mapping.
@@ -136,7 +137,8 @@ func New(c *Config) (s *Default, err error) {
 
 		domainFilterSubDomainNum: c.DomainFilterSubDomainNum,
 
-		serviceResCacheEnabled: c.BlockedServices.ResultCacheEnabled,
+		categoryDomainsResCacheEnabled: c.CategoryDomainsIndex.ResultCacheEnabled,
+		serviceResCacheEnabled:         c.BlockedServices.ResultCacheEnabled,
 	}
 
 	err = s.init(c)

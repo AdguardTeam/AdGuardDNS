@@ -67,6 +67,8 @@ var _ validate.Interface = (*fltGrpRuleLists)(nil)
 func (c *fltGrpRuleLists) Validate() (err error) {
 	if c == nil {
 		return errors.ErrNoValue
+	} else if !c.Enabled {
+		return nil
 	}
 
 	var errs []error
@@ -194,20 +196,32 @@ type filteringGroups []*filteringGroup
 // groups must be valid.
 func (groups filteringGroups) toInternal(
 	ctx context.Context,
-	s ruleliststorage.Storage,
+	strg *ruleliststorage.Default,
 ) (fltGrps map[agd.FilteringGroupID]*agd.FilteringGroup, err error) {
+	var errs []error
+
 	fltGrps = make(map[agd.FilteringGroupID]*agd.FilteringGroup, len(groups))
 	for _, g := range groups {
-		filterIDs := make([]filter.ID, len(g.RuleLists.IDs))
-		for i, fltID := range g.RuleLists.IDs {
+		var ids []string
+		if g.RuleLists.Enabled {
+			ids = g.RuleLists.IDs
+		}
+
+		filterIDs := make([]filter.ID, 0, len(ids))
+		for _, fltID := range ids {
 			// Assume that these have already been validated in
 			// [filteringGroup.validate].
 			id := filter.ID(fltID)
-			if !s.HasListID(ctx, id) {
-				return nil, fmt.Errorf("filter list id %q is not in the index", id)
+			if strg == nil || strg.HasListID(ctx, id) {
+				filterIDs = append(filterIDs, filter.ID(fltID))
+
+				continue
 			}
 
-			filterIDs[i] = filter.ID(fltID)
+			errs = append(
+				errs,
+				fmt.Errorf("group %q: filter list id %q is not in the index", g.ID, id),
+			)
 		}
 
 		id := agd.FilteringGroupID(g.ID)
@@ -222,6 +236,10 @@ func (groups filteringGroups) toInternal(
 			BlockFirefoxCanary:  g.BlockFirefoxCanary,
 			BlockPrivateRelay:   g.BlockPrivateRelay,
 		}
+	}
+
+	if len(errs) > 0 {
+		return nil, errors.Join(errs...)
 	}
 
 	return fltGrps, nil
@@ -246,7 +264,7 @@ func (groups filteringGroups) Validate() (err error) {
 			continue
 		}
 
-		if ids.Has(string(g.ID)) {
+		if ids.Has(g.ID) {
 			errs = append(errs, fmt.Errorf("at index %d: %w: %q", i, errors.ErrDuplicated, g.ID))
 
 			continue

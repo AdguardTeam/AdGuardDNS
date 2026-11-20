@@ -330,9 +330,8 @@ func (svc *Service) Handle(
 }
 
 // NewListener returns a new Listener.  It is the default DNS listener
-// constructor.  s and baseConf must not be nil, nonDNS must not be nil if
-// s.Protocol is [agd.ProtoDoH], bindConfig must not be nil if s.Protocol is
-// [agd.ProtoDoH], [agd.ProtoDoT] or [agd.ProtoDoQ].
+// constructor.  s and baseConf must not be nil, bindConfig must not be nil if
+// s.Protocol is [agd.ProtoDoH], [agd.ProtoDoT] or [agd.ProtoDoQ].
 //
 // TODO(a.garipov):  Replace this in tests with [netext.ListenConfig].
 func NewListener(

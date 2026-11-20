@@ -326,6 +326,14 @@ func newOnProfileByLinkedIP(
 	}
 }
 
+// newOnIsAccountIPFalse returns a function with the type of
+// [agdtest.ProfileDB.OnIsAccountIP] that always returns false.
+func newOnIsAccountIPFalse() (f func(_ context.Context, _ netip.Addr) (ok bool)) {
+	return func(_ context.Context, _ netip.Addr) (ok bool) {
+		return false
+	}
+}
+
 // assertEqualResult is a helper that uses [assert.Equal] for all result types
 // except [*agd.DeviceResultError], for which it uses [testutil.AssertErrorMsg].
 func assertEqualResult(tb testing.TB, want, got agd.DeviceResult) {

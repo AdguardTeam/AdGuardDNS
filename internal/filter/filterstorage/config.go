@@ -100,32 +100,32 @@ type Config struct {
 type BlockedServicesConfig struct {
 	// IndexURL is the URL of the blocked-service filter index.  It must not be
 	// modified after calling [New].  It must not be nil.  It is ignored if
-	// [ConfigBlockedServices.Enabled] is false.
+	// [BlockedServicesConfig.Enabled] is false.
 	IndexURL *url.URL
 
 	// IndexMaxSize is the maximum size of the downloadable blocked-service
 	// index content.  It must be positive.  It is ignored if
-	// [ConfigBlockedServices.Enabled] is false.
+	// [BlockedServicesConfig.Enabled] is false.
 	IndexMaxSize datasize.ByteSize
 
 	// IndexRefreshTimeout is the timeout for the update of the blocked-service
 	// index.  It must be positive.  It is ignored if
-	// [ConfigBlockedServices.Enabled] is false.
+	// [BlockedServicesConfig.Enabled] is false.
 	IndexRefreshTimeout time.Duration
 
 	// IndexStaleness is the time after which the cached index file is
 	// considered stale.  It must be positive.  It is ignored if
-	// [ConfigBlockedServices.Enabled] is false.
+	// [BlockedServicesConfig.Enabled] is false.
 	IndexStaleness time.Duration
 
 	// ResultCacheCount is the count of items to keep in the LRU result cache of
 	// the blocked-service filters.  It must be greater than zero and less than
 	// or equal to [math.MaxInt].  It is ignored if
-	// [ConfigBlockedServices.Enabled] is false.
+	// [BlockedServicesConfig.Enabled] is false.
 	ResultCacheCount uint64
 
 	// ResultCacheEnabled enables caching of results of the blocked-service
-	// filters.  It is ignored if [ConfigBlockedServices.Enabled] is false.
+	// filters.  It is ignored if [BlockedServicesConfig.Enabled] is false.
 	ResultCacheEnabled bool
 
 	// Enabled shows whether the blocked-service filtering is enabled.
@@ -204,35 +204,35 @@ type IndexConfig struct {
 type SafeSearchConfig struct {
 	// URL is the HTTP(S) URL of the safe-search rules list.  It must not be
 	// modified after calling [New].  It must not be nil.  It is ignored if
-	// [ConfigSafeSearch.Enabled] is false.
+	// [SafeSearchConfig.Enabled] is false.
 	URL *url.URL
 
 	// ID is the identifier of this safe-search filter.  It must not be empty.
-	// It is ignored if [ConfigSafeSearch.Enabled] is false.
+	// It is ignored if [SafeSearchConfig.Enabled] is false.
 	ID filter.ID
 
 	// MaxSize is the maximum size of the downloadable filter content.  It must
-	// be positive.  It is ignored if [ConfigSafeSearch.Enabled] is false.
+	// be positive.  It is ignored if [SafeSearchConfig.Enabled] is false.
 	MaxSize datasize.ByteSize
 
 	// ResultCacheTTL is the time to live of the items in the result cache.  It
-	// must be positive.  It is ignored if [ConfigSafeSearch.Enabled] is false.
+	// must be positive.  It is ignored if [SafeSearchConfig.Enabled] is false.
 	//
 	// TODO(a.garipov):  Currently unused.  See AGDNS-398.
 	ResultCacheTTL time.Duration
 
 	// RefreshTimeout is the timeout for the update of a safe-search filter.  It
-	// must be positive.  It is ignored if [ConfigSafeSearch.Enabled] is false.
+	// must be positive.  It is ignored if [SafeSearchConfig.Enabled] is false.
 	RefreshTimeout time.Duration
 
 	// Staleness is the time after which the cached filter files are considered
-	// stale.  It must be positive.  It is ignored if [ConfigSafeSearch.Enabled]
+	// stale.  It must be positive.  It is ignored if [SafeSearchConfig.Enabled]
 	// is false.
 	Staleness time.Duration
 
 	// ResultCacheCount is the count of items to keep in the LRU result cache of
 	// a safe-search filter.  It must be positive and less than or equal to
-	// [math.MaxInt].  It is ignored if [ConfigSafeSearch.Enabled] is false.
+	// [math.MaxInt].  It is ignored if [SafeSearchConfig.Enabled] is false.
 	ResultCacheCount uint64
 
 	// Enabled shows whether this safe-search filter is enabled.

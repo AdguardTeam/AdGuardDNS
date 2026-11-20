@@ -6,6 +6,7 @@ import (
 	"io"
 	"log/slog"
 	"net"
+	"net/http"
 	"os"
 	"strconv"
 	"strings"
@@ -40,7 +41,7 @@ func NewSentryErrorCollector(cli *sentry.Client, l *slog.Logger) (c *SentryError
 }
 
 // type check
-var _ Interface = (*SentryErrorCollector)(nil)
+var _ InterfaceHTTP = (*SentryErrorCollector)(nil)
 
 // Collect implements the [Interface] interface for *SentryErrorCollector.
 func (c *SentryErrorCollector) Collect(ctx context.Context, err error) {
@@ -59,10 +60,33 @@ func (c *SentryErrorCollector) Collect(ctx context.Context, err error) {
 	}, scope)
 }
 
+// CollectRequest implements the [InterfaceHTTP] interface for
+// *SentryErrorCollector.
+func (c *SentryErrorCollector) CollectRequest(
+	ctx context.Context,
+	err error,
+	_ http.ResponseWriter,
+	req *http.Request,
+) {
+	if !isReportable(err) {
+		c.logger.DebugContext(ctx, "non-reportable error", slogutil.KeyError, err)
+
+		return
+	}
+
+	scope := sentry.NewScope()
+
+	scope.SetRequest(req)
+	tags := tagsFromCtx(ctx)
+	scope.SetTags(tags)
+
+	_ = c.sentry.CaptureException(err, &sentry.EventHint{Context: ctx}, scope)
+}
+
 // ErrorFlushCollector collects information about errors, possibly sending them
 // to a remote location.  The collected errors should be flushed with the Flush.
 type ErrorFlushCollector interface {
-	Interface
+	InterfaceHTTP
 
 	// Flush waits until the underlying transport sends any buffered events to
 	// the sentry server, blocking for at most the predefined timeout.
@@ -114,6 +138,8 @@ func isReportable(err error) (ok bool) {
 		default:
 			return true
 		}
+	} else if errors.Is(err, http.ErrAbortHandler) {
+		return false
 	}
 
 	return true

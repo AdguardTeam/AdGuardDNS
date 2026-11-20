@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"io"
+	"net/http"
 
 	"github.com/AdguardTeam/golibs/errors"
 	"github.com/AdguardTeam/golibs/timeutil"
@@ -35,7 +36,7 @@ func NewWriterErrorCollector(c *WriterErrorCollectorConfig) (coll *WriterErrorCo
 }
 
 // type check
-var _ Interface = (*WriterErrorCollector)(nil)
+var _ InterfaceHTTP = (*WriterErrorCollector)(nil)
 
 // Collect implements the [Interface] interface for *WriterErrorCollector.
 func (c *WriterErrorCollector) Collect(ctx context.Context, err error) {
@@ -55,5 +56,27 @@ func (c *WriterErrorCollector) Collect(ctx context.Context, err error) {
 		err,
 		isIface,
 		isReportable,
+	)
+}
+
+// CollectRequest implements the [InterfaceHTTP] interface for
+// *WriterErrorCollector.
+func (c *WriterErrorCollector) CollectRequest(
+	_ context.Context,
+	err error,
+	_ http.ResponseWriter,
+	req *http.Request,
+) {
+	if err == nil {
+		return
+	}
+
+	_, _ = fmt.Fprintf(
+		c.w,
+		"%s: caught panic: %s %s: %v\n",
+		c.clock.Now(),
+		req.Method,
+		req.URL.Path,
+		err,
 	)
 }

@@ -1,11 +1,11 @@
 package errcoll_test
 
 import (
-	"context"
 	"fmt"
 	"maps"
+	"net/http"
+	"net/http/httptest"
 	"testing"
-	"time"
 
 	"github.com/AdguardTeam/AdGuardDNS/internal/agd"
 	"github.com/AdguardTeam/AdGuardDNS/internal/agdtest"
@@ -14,6 +14,8 @@ import (
 	"github.com/AdguardTeam/golibs/container"
 	"github.com/AdguardTeam/golibs/errors"
 	"github.com/AdguardTeam/golibs/logutil/slogutil"
+	"github.com/AdguardTeam/golibs/requestid"
+	"github.com/AdguardTeam/golibs/testutil"
 	"github.com/AdguardTeam/golibs/testutil/sentrytest"
 	"github.com/AdguardTeam/golibs/version"
 	"github.com/getsentry/sentry-go"
@@ -21,37 +23,23 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-func TestSentryErrorCollector(t *testing.T) {
+func TestSentryErrorCollector_Collect(t *testing.T) {
+	t.Parallel()
+
 	gotEventCh := make(chan *sentry.Event, 1)
-	tr := &sentrytest.Transport{
-		OnClose: func() {
-			// Do nothing.
-		},
-		OnConfigure: func(_ sentry.ClientOptions) {
-			// Do nothing.
-		},
-		OnFlush: func(_ time.Duration) (ok bool) {
-			return true
-		},
-		OnSendEvent: func(e *sentry.Event) {
-			gotEventCh <- e
-		},
+	tr := sentrytest.NewTransport()
+	tr.OnConfigure = func(_ sentry.ClientOptions) {}
+	tr.OnSendEvent = func(e *sentry.Event) {
+		testutil.RequireSend(t, gotEventCh, e, testTimeout)
 	}
 
-	sentryClient, err := sentry.NewClient(sentry.ClientOptions{
-		Dsn:       "https://user:password@does.not.exist/test",
-		Transport: tr,
-		Release:   version.Version(),
-	})
-	require.NoError(t, err)
-
-	c := errcoll.NewSentryErrorCollector(sentryClient, slogutil.NewDiscardLogger())
+	c := newTestSentryCollector(t, tr)
 
 	const devID = "dev1234"
 	const fltGrpID = "fg1234"
 	const profID = "prof1234"
 
-	ctx := context.Background()
+	ctx := testutil.ContextWithTimeout(t, testTimeout)
 	ctx = agd.ContextWithRequestInfo(ctx, &agd.RequestInfo{
 		DeviceResult: &agd.DeviceResultOK{
 			Device: &agd.Device{ID: devID},
@@ -72,10 +60,11 @@ func TestSentryErrorCollector(t *testing.T) {
 	})
 
 	origErr := errors.Error("test error")
-	err = fmt.Errorf("wrapped: %w", origErr)
+	err := fmt.Errorf("wrapped: %w", origErr)
 	c.Collect(ctx, err)
 
-	gotEvent := <-gotEventCh
+	gotEvent, ok := testutil.RequireReceive(t, gotEventCh, testTimeout)
+	require.True(t, ok)
 	require.NotNil(t, gotEvent)
 
 	// TODO(a.garipov): Use a transport that is closer to the real one and check
@@ -98,4 +87,98 @@ func TestSentryErrorCollector(t *testing.T) {
 		"profile_id":         profID,
 	}
 	assert.Equal(t, wantTags, gotTags)
+}
+
+func TestSentryErrorCollector_CollectRequest(t *testing.T) {
+	t.Parallel()
+
+	const reqMethod = http.MethodPost
+	const reqPath = "/test"
+
+	ctx := testutil.ContextWithTimeout(t, testTimeout)
+	req, err := http.NewRequestWithContext(ctx, reqMethod, reqPath, http.NoBody)
+	require.NoError(t, err)
+
+	w := httptest.NewRecorder()
+
+	t.Run("non_reportable_error", func(t *testing.T) {
+		t.Parallel()
+
+		// Panics if an event is sent, proving that no sending happens for
+		// non-reportable errors.
+		tr := sentrytest.NewTransport()
+		tr.OnConfigure = func(_ sentry.ClientOptions) {}
+
+		c := newTestSentryCollector(t, tr)
+
+		c.CollectRequest(ctx, nonReportableError{}, w, req)
+	})
+
+	t.Run("reportable_error", func(t *testing.T) {
+		t.Parallel()
+
+		gotEventCh := make(chan *sentry.Event, 1)
+
+		tr := sentrytest.NewTransport()
+		tr.OnConfigure = func(_ sentry.ClientOptions) {}
+		tr.OnSendEvent = func(e *sentry.Event) {
+			testutil.RequireSend(t, gotEventCh, e, testTimeout)
+		}
+
+		c := newTestSentryCollector(t, tr)
+
+		reqID := requestid.New()
+		ctxWithReqID := requestid.ContextWithRequestID(ctx, reqID)
+
+		origErr := errors.Error("test error")
+		c.CollectRequest(ctxWithReqID, origErr, w, req)
+
+		gotEvent, ok := testutil.RequireReceive(t, gotEventCh, testTimeout)
+		require.True(t, ok)
+		require.NotNil(t, gotEvent)
+
+		gotExceptions := gotEvent.Exception
+		require.NotEmpty(t, gotExceptions)
+
+		assert.Equal(t, origErr.Error(), gotExceptions[0].Value)
+
+		gotRequest := gotEvent.Request
+		require.NotNil(t, gotRequest)
+		assert.Equal(t, reqMethod, gotRequest.Method)
+		assert.Equal(t, "http://"+reqPath, gotRequest.URL)
+
+		require.NotNil(t, gotEvent.Tags)
+		assert.Equal(t, string(reqID), gotEvent.Tags["request_id"])
+	})
+}
+
+// newTestSentryCollector creates a new [errcoll.SentryErrorCollector] for the
+// given [sentry.Transport] for testing purposes.
+func newTestSentryCollector(tb testing.TB, tr sentry.Transport) (c *errcoll.SentryErrorCollector) {
+	tb.Helper()
+
+	sentryClient, err := sentry.NewClient(sentry.ClientOptions{
+		Dsn:       sentrytest.DSN,
+		Transport: tr,
+		Release:   version.Version(),
+	})
+	require.NoError(tb, err)
+
+	return errcoll.NewSentryErrorCollector(sentryClient, slogutil.NewDiscardLogger())
+}
+
+// nonReportableError implements the [errcoll.SentryReportableError] interface
+// for nonReportableError.
+type nonReportableError struct{}
+
+// type check
+var _ errcoll.SentryReportableError = nonReportableError{}
+
+// Error implements the [errcoll.SentryReportableError] interface.
+func (nonReportableError) Error() (str string) { return "non_reportable_error" }
+
+// IsSentryReportable implements the [errcoll.SentryReportableError] interface.
+// It always returns false.
+func (nonReportableError) IsSentryReportable() (ok bool) {
+	return false
 }

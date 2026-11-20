@@ -26,7 +26,6 @@ import (
 	"github.com/miekg/dns"
 	"github.com/quic-go/quic-go"
 	"github.com/quic-go/quic-go/http3"
-	"golang.org/x/net/http2"
 )
 
 const (
@@ -36,6 +35,7 @@ const (
 	// MimeTypeJSON is a Content-Type that DoH JSON requests and responses
 	// must use.
 	MimeTypeJSON = "application/x-javascript"
+
 	// PathDoH is a relative path we use to accept DoH wireformat requests.
 	PathDoH = "/dns-query"
 	// PathJSON is a relative path we use to accept DoH JSON requests.
@@ -49,12 +49,12 @@ const (
 // NextProtoDoH is a list of ALPN protocols added by default to the server's
 // *tls.Config if no NextProto is specified there.  Note that with this order,
 // HTTP/2 is prioritized over HTTP/1.1.
-var NextProtoDoH = []string{http2.NextProtoTLS, "http/1.1"}
+var NextProtoDoH = []string{"h2", "http/1.1"}
 
 // NextProtoDoH3 is a list of ALPN protocols added by default to the server's
 // *tls.Config if no NextProto is specified there and DoH3 is supposed to be
 // used.  Note that with this order, HTTP/2 is prioritized over HTTP/1.1.
-var NextProtoDoH3 = []string{http3.NextProtoH3, http2.NextProtoTLS, "http/1.1"}
+var NextProtoDoH3 = []string{http3.NextProtoH3, "h2", "http/1.1"}
 
 // ConfigHTTPS is a struct that needs to be passed to NewServerHTTPS to
 // initialize a new ServerHTTPS instance.  You can choose whether HTTP/3 is
@@ -430,7 +430,21 @@ func (h *httpHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	ctx, cancel := h.srv.reqCtx.New(ctx)
 	defer cancel()
 
-	defer h.srv.handlePanicAndRecover(ctx)
+	reportPanic := true
+	defer func() {
+		v := recover()
+		if v == nil {
+			return
+		}
+
+		if reportPanic {
+			h.srv.handlePanic(ctx, v)
+
+			return
+		}
+
+		panic(v)
+	}()
 
 	// TODO(ameshkov): Consider using ants.Pool here.
 
@@ -441,7 +455,12 @@ func (h *httpHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	// TODO(m.kazantsev):  Consider adding panic metrics for websvc and
+	// debugsvc.
 	if hdlr := h.srv.nonDNSHandler; hdlr != nil {
+		// Set reportPanic to false to avoid handling panics for non-DNS
+		// requests, since they are handled in [errcoll.Middleware].
+		reportPanic = false
 		hdlr.ServeHTTP(w, r)
 	} else {
 		h.srv.metrics.OnInvalidMsg(ctx)

@@ -244,6 +244,8 @@ var _ validate.Interface = (*ratelimitTCPConfig)(nil)
 func (c *ratelimitTCPConfig) Validate() (err error) {
 	if c == nil {
 		return errors.ErrNoValue
+	} else if !c.Enabled {
+		return nil
 	}
 
 	return validate.Positive("max_pipeline_count", c.MaxPipelineCount)
@@ -267,6 +269,8 @@ var _ validate.Interface = (*ratelimitQUICConfig)(nil)
 func (c *ratelimitQUICConfig) Validate() (err error) {
 	if c == nil {
 		return errors.ErrNoValue
+	} else if !c.Enabled {
+		return nil
 	}
 
 	return validate.Positive("max_streams_per_peer", c.MaxStreamsPerPeer)

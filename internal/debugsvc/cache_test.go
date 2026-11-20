@@ -24,6 +24,7 @@ func TestService_Start_cacheAPI(t *testing.T) {
 	cacheManager.Add("test", agdcache.Empty[any, any]{})
 
 	c := &debugsvc.Config{
+		ErrColl: testErrColl,
 		APIAddr: localhostAnyPort,
 		Manager: cacheManager,
 	}

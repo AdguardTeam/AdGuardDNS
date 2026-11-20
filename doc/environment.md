@@ -42,7 +42,8 @@ AdGuard DNS uses [environment variables][wiki-env] to store some of the more sen
 - [`FILTER_CACHE_MAX_STALENESS`](#FILTER_CACHE_MAX_STALENESS)
 - [`FILTER_INDEX_URL`](#FILTER_INDEX_URL)
 - [`FILTER_REFRESH_INTERVAL`](#FILTER_REFRESH_INTERVAL)
-- [`GENERAL_SAFE_ENABLED`](#GENERAL_SAFE_SEARCH_ENABLED)
+- [`FILTERING_ENABLED`](#FILTERING_ENABLED)
+- [`GENERAL_SAFE_SEARCH_ENABLED`](#GENERAL_SAFE_SEARCH_ENABLED)
 - [`GENERAL_SAFE_SEARCH_URL`](#GENERAL_SAFE_SEARCH_URL)
 - [`GEOIP_ASN_PATH` and `GEOIP_COUNTRY_PATH`](#GEOIP_ASN_PATH)
 - [`HOMOGLYPH_CACHE_COUNT`](#HOMOGLYPH_CACHE_COUNT)
@@ -112,11 +113,15 @@ AdGuard DNS uses [environment variables][wiki-env] to store some of the more sen
 
 When set to `1`, enable the adult-blocking hash-prefix filter. When set to `0`, disable it.
 
+This variable is ignored if [`FILTERING_ENABLED`](#FILTERING_ENABLED) is set to `0`.
+
 **Default:** `1`.
 
 ## <a href="#ADULT_BLOCKING_URL" id="ADULT_BLOCKING_URL" name="ADULT_BLOCKING_URL">`ADULT_BLOCKING_URL`</a>
 
 The HTTP(S) URL of source list of rules for adult blocking filter.
+
+This variable is not required and is ignored if [`FILTERING_ENABLED`](#FILTERING_ENABLED) is set to `0`.
 
 **Default:** No default value, the variable is required if `ADULT_BLOCKING_ENABLED` is set to `1`.
 
@@ -156,11 +161,15 @@ The base backend URL for backend billing statistics uploader API. Supports gRPC(
 
 When set to `1`, enable the blocked service filter. When set to `0`, disable it.
 
+This variable is ignored if [`FILTERING_ENABLED`](#FILTERING_ENABLED) is set to `0`.
+
 **Default:** `1`.
 
 ## <a href="#BLOCKED_SERVICE_INDEX_URL" id="BLOCKED_SERVICE_INDEX_URL" name="BLOCKED_SERVICE_INDEX_URL">`BLOCKED_SERVICE_INDEX_URL`</a>
 
 The HTTP(S) URL of the blocked service index file server. See the [external HTTP API requirements section][ext-blocked] on the expected format of the response.
+
+This variable is not required and is ignored if [`FILTERING_ENABLED`](#FILTERING_ENABLED) is set to `0`.
 
 **Default:** No default value, the variable is required if `BLOCKED_SERVICE_ENABLED` is set to `1`.
 
@@ -178,11 +187,15 @@ blocking events will not be reported.
 
 Then set to `1`, enable the category filter. When set to `0`, disable it.
 
+This variable is ignored if [`FILTERING_ENABLED`](#FILTERING_ENABLED) is set to `0`.
+
 **Default:** `0`.
 
 ## <a href="#CATEGORY_FILTER_INDEX_URL" id="CATEGORY_FILTER_INDEX_URL" name="CATEGORY_FILTER_INDEX_URL">`CATEGORY_FILTER_INDEX_URL`</a>
 
 The HTTP(S) URL or a hostless file URI (e.g. `file:///tmp/category_filters.json`) of the category filtering rule index file server. See the [external HTTP API requirements section][ext-category-lists] on the expected format of the response.
+
+This variable is not required and is ignored if [`FILTERING_ENABLED`](#FILTERING_ENABLED) is set to `0`.
 
 **Default:** No default value, the variable is required if `CATEGORY_FILTER_ENABLED` is set to `1`.
 
@@ -330,11 +343,15 @@ The path to the directory used to store the cached version of all filters and fi
 
 The API key to use when authenticating requests to the filter-index API. The API key should be valid as defined by [RFC 6750].
 
+This variable is ignored if [`FILTERING_ENABLED`](#FILTERING_ENABLED) is set to `0`.
+
 **Default:** **Unset.**
 
 ## <a href="#FILTER_INDEX_API_REFRESH_INTERVAL" id="FILTER_INDEX_API_REFRESH_INTERVAL" name="FILTER_INDEX_API_REFRESH_INTERVAL">`FILTER_INDEX_API_REFRESH_INTERVAL`</a>
 
 The interval between updates of the GRPC filter index, as a human-readable duration.
+
+This variable is not required and is ignored if [`FILTERING_ENABLED`](#FILTERING_ENABLED) is set to `0`.
 
 **Default:** No default value, the variable is **required** if [`TYPOSQUATTING_ENABLED`](#TYPOSQUATTING_ENABLED) is set to `1`.
 
@@ -342,11 +359,15 @@ The interval between updates of the GRPC filter index, as a human-readable durat
 
 The backend URL for the filter-index API. Supports gRPC(S) (`grpc://` and `grpcs://`) URLs.
 
+This variable is not required and is ignored if [`FILTERING_ENABLED`](#FILTERING_ENABLED) is set to `0`.
+
 **Default:** No default value, the variable is **required** if [`TYPOSQUATTING_ENABLED`](#TYPOSQUATTING_ENABLED) is set to `1`.
 
 ## <a href="#FILTER_CACHE_MAX_STALENESS" id="FILTER_CACHE_MAX_STALENESS" name="FILTER_CACHE_MAX_STALENESS">`FILTER_CACHE_MAX_STALENESS`</a>
 
 The maximum duration of staleness for the filter cache.
+
+This variable is ignored if [`FILTERING_ENABLED`](#FILTERING_ENABLED) is set to `0`.
 
 **Default** `720h`.
 
@@ -356,6 +377,8 @@ The HTTP(S) URL or a hostless file URI (e.g. `file:///tmp/filters.json`) of the 
 
 A file URI should not point to the same file as the one in `${FILTER_CACHE_PATH}/index/filters.json`.
 
+This variable is not required and is ignored if [`FILTERING_ENABLED`](#FILTERING_ENABLED) is set to `0`.
+
 **Default:** No default value, the variable is **required.**
 
 [ext-lists]: externalhttp.md#filters-lists
@@ -364,17 +387,36 @@ A file URI should not point to the same file as the one in `${FILTER_CACHE_PATH}
 
 The interval between filters updates, as a human-readable duration.
 
+This variable is not required and is ignored if [`FILTERING_ENABLED`](#FILTERING_ENABLED) is set to `0`.
+
 **Default:** No default value, the variable is **required.**
+
+## <a href="#FILTERING_ENABLED" id="FILTERING_ENABLED" name="FILTERING_ENABLED">`FILTERING_ENABLED`</a>
+
+When set to `1`, enable filtering. When set to `0`, disable all filtering features and make AdGuard DNS work as a pure forwarder. In the latter case, the filtering-related environment variables and the [`filters`][conf-filters] configuration section are ignored, not required, and not validated, a warning is logged for each configured filtering feature. The only exception is [`FILTER_CACHE_PATH`](#FILTER_CACHE_PATH), which is still used for the standard access cache. The [`safe_browsing`][conf-safe-browsing] and [`adult_blocking`][conf-adult-blocking] configuration sections are also not required. The [`filtering_groups`][conf-filtering-groups] configuration section is still required.
+
+Note that the values of the ignored variables are still parsed and type-checked, so a value of an invalid type still prevents the server from starting properly.
+
+**Default:** `0`.
+
+[conf-adult-blocking]:   configuration.md#adult_blocking
+[conf-filtering-groups]: configuration.md#filtering_groups
+[conf-filters]:          configuration.md#filters
+[conf-safe-browsing]:    configuration.md#safe_browsing
 
 ## <a href="#GENERAL_SAFE_SEARCH_ENABLED" id="GENERAL_SAFE_SEARCH_ENABLED" name="GENERAL_SAFE_SEARCH_ENABLED">`GENERAL_SAFE_SEARCH_ENABLED`</a>
 
 When set to `1`, enable the general safe search filter. When set to `0`, disable it.
+
+This variable is ignored if [`FILTERING_ENABLED`](#FILTERING_ENABLED) is set to `0`.
 
 **Default:** `1`.
 
 ## <a href="#GENERAL_SAFE_SEARCH_URL" id="GENERAL_SAFE_SEARCH_URL" name="GENERAL_SAFE_SEARCH_URL">`GENERAL_SAFE_SEARCH_URL`</a>
 
 The HTTP(S) URL of the list of general safe search rewriting rules. See the [external HTTP API requirements section][ext-general] on the expected format of the response.
+
+This variable is not required and is ignored if [`FILTERING_ENABLED`](#FILTERING_ENABLED) is set to `0`.
 
 **Default:** No default value, the variable is required if `GENERAL_SAFE_SEARCH_ENABLED` is set to `1`.
 
@@ -390,6 +432,8 @@ Paths to the files containing MaxMind GeoIP databases: for ASNs and for countrie
 
 The maximum number of entries in the cache of the homoglyph-filter results. It must be positive and less than or equal to max integer value.
 
+This variable is not required and is ignored if [`FILTERING_ENABLED`](#FILTERING_ENABLED) is set to `0`.
+
 **Default:** No default value, a positive value is required if [`HOMOGLYPH_ENABLED`](#HOMOGLYPH_ENABLED) is set to `1`.
 
 **Example:** `100000`
@@ -397,6 +441,8 @@ The maximum number of entries in the cache of the homoglyph-filter results. It m
 ## <a href="#HOMOGLYPH_ENABLED" id="HOMOGLYPH_ENABLED" name="HOMOGLYPH_ENABLED">`HOMOGLYPH_ENABLED`</a>
 
 When set to `1`, enable the homoglyph filter. When set to `0`, disable it.
+
+This variable is ignored if [`FILTERING_ENABLED`](#FILTERING_ENABLED) is set to `0`.
 
 **Default:** `0`.
 
@@ -467,11 +513,15 @@ The namespace to be used for Prometheus metrics. It must be a valid Prometheus m
 
 When set to `1`, enable the newly-registered domains hash-prefix filter. When set to `0`, disable it.
 
+This variable is ignored if [`FILTERING_ENABLED`](#FILTERING_ENABLED) is set to `0`.
+
 **Default:** `1`.
 
 ## <a href="#NEW_REG_DOMAINS_URL" id="NEW_REG_DOMAINS_URL" name="NEW_REG_DOMAINS_URL">`NEW_REG_DOMAINS_URL`</a>
 
 The HTTP(S) URL of source list of rules for newly registered domains safe browsing filter.
+
+This variable is not required and is ignored if [`FILTERING_ENABLED`](#FILTERING_ENABLED) is set to `0`.
 
 **Default:** No default value, the variable is required if `NEW_REG_DOMAINS_ENABLED` is set to `1`.
 
@@ -638,6 +688,8 @@ Defines where the rate limit settings are received from. Allowed values are `bac
 
 The HTTP(S) URL to send filtering rule list statistics to. If empty or unset, the collection of filtering rule statistics is disabled. See the [external HTTP API requirements section][ext-rulestat] on the expected format of the response.
 
+This variable is ignored if [`FILTERING_ENABLED`](#FILTERING_ENABLED) is set to `0`.
+
 **Default:** **Unset.**
 
 **Example:** `https://stats.example.com/db`
@@ -666,11 +718,15 @@ The maximum number of OS threads that can be created by Go runtime.
 
 When set to `1`, enable the safe-browsing hash-prefix filter. When set to `0`, disable it.
 
+This variable is ignored if [`FILTERING_ENABLED`](#FILTERING_ENABLED) is set to `0`.
+
 **Default:** `1`.
 
 ## <a href="#SAFE_BROWSING_URL" id="SAFE_BROWSING_URL" name="SAFE_BROWSING_URL">`SAFE_BROWSING_URL`</a>
 
 The HTTP(S) URL of source list of rules for dangerous domains safe browsing filter.
+
+This variable is not required and is ignored if [`FILTERING_ENABLED`](#FILTERING_ENABLED) is set to `0`.
 
 **Default:** No default value, the variable is required if `SAFE_BROWSING_ENABLED` is set to `1`.
 
@@ -770,6 +826,8 @@ If set, TLS key logs are written to this file to allow other programs (i.e. Wire
 
 The maximum number of entries in the cache of the typosquatting-filter results. It must be positive and less than or equal to max integer value.
 
+This variable is not required and is ignored if [`FILTERING_ENABLED`](#FILTERING_ENABLED) is set to `0`.
+
 **Default:** No default value, a positive value is required if `TYPOSQUATTING_ENABLED` is set to `1`.
 
 **Example:** `100000`
@@ -778,11 +836,15 @@ The maximum number of entries in the cache of the typosquatting-filter results. 
 
 When set to `1`, enable the typosquatting filter. When set to `0`, disable it.
 
+This variable is ignored if [`FILTERING_ENABLED`](#FILTERING_ENABLED) is set to `0`.
+
 **Default:** `0`.
 
 ## <a href="#TYPOSQUATTING_MIN_ESLL_LEN" id="TYPOSQUATTING_MIN_ESLL_LEN" name="TYPOSQUATTING_MIN_ESLL_LEN">`TYPOSQUATTING_MIN_ESLL_LEN`</a>
 
 The minimum length of the next label after eTLD that needs to be checked for typosquatting.  It must be greater or equal to zero and less than or equal to 63, which is the maximum length of a domain label.  If equals zero, means it is disabled.
+
+This variable is ignored if [`FILTERING_ENABLED`](#FILTERING_ENABLED) is set to `0`.
 
 **Default:** `0`.
 
@@ -816,10 +878,14 @@ The value of the `Content-Type` header is guessed from the files' contents.  Oth
 
 When set to `1`, enable the youtube safe search filter. When set to `0`, disable it.
 
+This variable is ignored if [`FILTERING_ENABLED`](#FILTERING_ENABLED) is set to `0`.
+
 **Default:** `1`.
 
 ## <a href="#YOUTUBE_SAFE_SEARCH_URL" id="YOUTUBE_SAFE_SEARCH_URL" name="YOUTUBE_SAFE_SEARCH_URL">`YOUTUBE_SAFE_SEARCH_URL`</a>
 
 The HTTP(S) URL of the list of YouTube-specific safe search rewriting rules. See the [external HTTP API requirements section][ext-general] on the expected format of the response.
+
+This variable is not required and is ignored if [`FILTERING_ENABLED`](#FILTERING_ENABLED) is set to `0`.
 
 **Default:** No default value, the variable is required if `YOUTUBE_SAFE_SEARCH_ENABLED` is set to `1`.

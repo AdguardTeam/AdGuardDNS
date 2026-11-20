@@ -33,8 +33,9 @@ func NewResultCache(count uint64, useCache bool) (cache ResultCache) {
 }
 
 // NewManagedResultCache is like [NewResultCache] but it also adds a newly
-// created cache to the cache manager by id.  count must be positive and less
-// than or equal to [math.MaxInt], m must not be nil.
+// created cache to the cache manager by id if useCache is true.  If useCache is
+// true, count must be positive and less than or equal to [math.MaxInt].  m must
+// not be nil.
 func NewManagedResultCache(
 	m agdcache.Manager,
 	id string,
@@ -42,7 +43,9 @@ func NewManagedResultCache(
 	useCache bool,
 ) (cache ResultCache) {
 	cache = NewResultCache(count, useCache)
-	m.Add(id, cache)
+	if useCache {
+		m.Add(id, cache)
+	}
 
 	return cache
 }

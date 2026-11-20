@@ -87,6 +87,9 @@ type FilterConfig struct {
 	// SubDomainNum defines how many subdomains will be checked for one domain.
 	// It must be positive and fit into int.
 	SubDomainNum uint
+
+	// CacheEnabled defines whether filter's result cache is enabled.
+	CacheEnabled bool
 }
 
 // Filter is a domain table based filter.
@@ -113,16 +116,20 @@ type Filter struct {
 // TODO(a.garipov):  Consider better names.
 const IDPrefix = "filters/domain"
 
-// NewFilter returns a new domain filter.  It adds the cache to the cache
-// manager specified in c.  c must not be nil.
+// NewFilter returns a new domain filter.  If caching is enabled, it adds the
+// cache to the cache manager specified in c.  c must not be nil.
 func NewFilter(c *FilterConfig) (f *Filter, err error) {
 	catID := c.CategoryID
 
-	resCache := agdcache.NewLRU[rulelist.CacheKey, filter.Result](&agdcache.LRUConfig{
-		Count: c.CacheCount,
-	})
-
-	c.CacheManager.Add(path.Join(IDPrefix, string(catID)), resCache)
+	var resCache agdcache.Interface[rulelist.CacheKey, filter.Result]
+	if c.CacheEnabled {
+		resCache = agdcache.NewLRU[rulelist.CacheKey, filter.Result](&agdcache.LRUConfig{
+			Count: c.CacheCount,
+		})
+		c.CacheManager.Add(path.Join(IDPrefix, string(catID)), resCache)
+	} else {
+		resCache = agdcache.Empty[rulelist.CacheKey, filter.Result]{}
+	}
 
 	f = &Filter{
 		logger:  c.Logger,

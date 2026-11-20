@@ -9,7 +9,6 @@ import (
 	"testing"
 
 	"github.com/AdguardTeam/AdGuardDNS/internal/agdhttp"
-	"github.com/AdguardTeam/AdGuardDNS/internal/agdtest"
 	"github.com/AdguardTeam/AdGuardDNS/internal/dnsserver/netext"
 	"github.com/AdguardTeam/AdGuardDNS/internal/websvc"
 	"github.com/AdguardTeam/golibs/httphdr"
@@ -64,7 +63,7 @@ func TestLinkedIPProxy_ServeHTTP(t *testing.T) {
 	c := &websvc.Config{
 		CertificateValidator: testCertValidator,
 		DNSCheck:             http.NotFoundHandler(),
-		ErrColl:              agdtest.NewErrorCollector(),
+		ErrColl:              testErrColl,
 		LinkedIP: &websvc.LinkedIPServer{
 			TargetURL: targetURL,
 			Bind:      testBindConfigs,

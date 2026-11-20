@@ -24,7 +24,6 @@ import (
 	"github.com/quic-go/quic-go/http3"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
-	"golang.org/x/net/http2"
 )
 
 func TestServerHTTPS_integration_serveRequests(t *testing.T) {
@@ -211,10 +210,7 @@ func TestDNSMsgToJSONMsg(t *testing.T) {
 		},
 		Target: dnsservertest.SubdomainName,
 		Value: []dns.SVCBKeyValue{&dns.SVCBAlpn{
-			Alpn: []string{
-				http2.NextProtoTLS,
-				http3.NextProtoH3,
-			},
+			Alpn: []string{"h2", http3.NextProtoH3},
 		}, &dns.SVCBECHConfig{
 			ECH: []byte{1, 2},
 		}, &dns.SVCBIPv4Hint{

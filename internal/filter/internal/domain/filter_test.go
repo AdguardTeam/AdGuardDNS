@@ -150,6 +150,7 @@ func TestFilter_Refresh(t *testing.T) {
 		CacheCount:       filtertest.CacheCount,
 		MaxSize:          filtertest.FilterMaxSize,
 		SubDomainNum:     filtertest.SubDomainNum,
+		CacheEnabled:     true,
 	})
 	require.NoError(t, err)
 
@@ -198,6 +199,7 @@ func TestFilter_FilterRequest_staleCache(t *testing.T) {
 		CacheCount:       filtertest.CacheCount,
 		MaxSize:          filtertest.FilterMaxSize,
 		SubDomainNum:     filtertest.SubDomainNum,
+		CacheEnabled:     true,
 	}
 	f, err := domain.NewFilter(fconf)
 	require.NoError(t, err)

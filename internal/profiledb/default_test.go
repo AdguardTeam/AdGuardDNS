@@ -643,6 +643,308 @@ func TestDefault_CreateAutoDevice(t *testing.T) {
 	assert.Equal(t, wantProf, p)
 }
 
+// newAccountIPProfile returns a profile with the given account IP configuration
+// for tests.  accIPs must not be nil.
+func newAccountIPProfile(
+	tb testing.TB,
+	profID agd.ProfileID,
+	accIPs *agd.AccountIPConfig,
+	deleted bool,
+) (p *agd.Profile) {
+	tb.Helper()
+
+	return &agd.Profile{
+		AccountIPConfig:          accIPs,
+		CustomDomains:            &agd.AccountCustomDomains{},
+		AdultBlockingMode:        &dnsmsg.BlockingModeNullIP{},
+		BlockingMode:             &dnsmsg.BlockingModeNullIP{},
+		SafeBrowsingBlockingMode: &dnsmsg.BlockingModeNullIP{},
+		ID:                       profID,
+		AccountID:                profiledbtest.AccountID,
+		DeviceIDs:                container.NewMapSet[agd.DeviceID](),
+		Deleted:                  deleted,
+	}
+}
+
+// testAccIPv4 is the IPv4 address used as account IP for tests.
+var testAccIPv4 = netip.MustParseAddr("192.0.2.5")
+
+// newAccountIPs returns the account IP slice with the single testAccIPv4 for
+// tests.
+func newAccountIPs(enabled bool) (ips []*agd.AccountIP) {
+	return []*agd.AccountIP{{
+		Address: testAccIPv4,
+		Enabled: enabled,
+	}}
+}
+
+func TestDefault_IsAccountIP(t *testing.T) {
+	t.Parallel()
+
+	testOtherIPv4 := netip.MustParseAddr("192.0.2.6")
+
+	testCases := []struct {
+		prof *agd.Profile
+		addr netip.Addr
+		name string
+		want bool
+	}{{
+		prof: newAccountIPProfile(
+			t,
+			profiledbtest.ProfileID,
+			&agd.AccountIPConfig{Enabled: true, IPs: newAccountIPs(true)},
+			false,
+		),
+		addr: testAccIPv4,
+		name: "enabled",
+		want: true,
+	}, {
+		prof: newAccountIPProfile(
+			t,
+			profiledbtest.ProfileID,
+			&agd.AccountIPConfig{Enabled: true, IPs: newAccountIPs(false)},
+			false,
+		),
+		addr: testAccIPv4,
+		name: "ip_disabled",
+		want: false,
+	}, {
+		prof: newAccountIPProfile(
+			t,
+			profiledbtest.ProfileID,
+			&agd.AccountIPConfig{Enabled: false, IPs: newAccountIPs(true)},
+			false,
+		),
+		addr: testAccIPv4,
+		name: "config_disabled",
+		want: false,
+	}, {
+		prof: newAccountIPProfile(
+			t,
+			profiledbtest.ProfileID,
+			&agd.AccountIPConfig{Enabled: true, IPs: newAccountIPs(true)},
+			true,
+		),
+		addr: testAccIPv4,
+		name: "profile_deleted",
+		want: false,
+	}, {
+		prof: newAccountIPProfile(
+			t,
+			profiledbtest.ProfileID,
+			&agd.AccountIPConfig{Enabled: true, IPs: newAccountIPs(true)},
+			false,
+		),
+		addr: testOtherIPv4,
+		name: "unknown_addr",
+		want: false,
+	}}
+
+	for _, tc := range testCases {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+
+			ps := agdtest.NewProfileStorage()
+			ps.OnProfiles = func(
+				_ context.Context,
+				_ *profiledb.StorageProfilesRequest,
+			) (resp *profiledb.StorageProfilesResponse, err error) {
+				return &profiledb.StorageProfilesResponse{Profiles: []*agd.Profile{tc.prof}}, nil
+			}
+
+			db := newProfileDB(t, &profiledb.Config{Storage: ps})
+
+			ctx := profiledbtest.ContextWithTimeout(t)
+			require.NoError(t, db.Refresh(ctx))
+
+			assert.Equal(t, tc.want, db.IsAccountIP(ctx, tc.addr))
+		})
+	}
+}
+
+func TestDefault_IsAccountIP_refresh(t *testing.T) {
+	t.Parallel()
+
+	accIPs := &agd.AccountIPConfig{
+		Enabled: true,
+		IPs:     newAccountIPs(true),
+	}
+
+	var resp *profiledb.StorageProfilesResponse
+	ps := agdtest.NewProfileStorage()
+	ps.OnProfiles = func(
+		_ context.Context,
+		_ *profiledb.StorageProfilesRequest,
+	) (r *profiledb.StorageProfilesResponse, err error) {
+		return resp, nil
+	}
+
+	db := newProfileDB(t, &profiledb.Config{
+		Storage: ps,
+	})
+
+	require.True(t, t.Run("refresh", func(t *testing.T) {
+		ctx := profiledbtest.ContextWithTimeout(t)
+
+		resp = &profiledb.StorageProfilesResponse{
+			Profiles: []*agd.Profile{
+				newAccountIPProfile(t, profiledbtest.ProfileID, accIPs, false),
+			},
+		}
+
+		require.NoError(t, db.Refresh(ctx))
+		assert.True(t, db.IsAccountIP(ctx, testAccIPv4))
+	}))
+
+	require.True(t, t.Run("refresh_empty_addrs", func(t *testing.T) {
+		ctx := profiledbtest.ContextWithTimeout(t)
+
+		resp = &profiledb.StorageProfilesResponse{
+			Profiles: []*agd.Profile{newAccountIPProfile(
+				t,
+				profiledbtest.ProfileID,
+				&agd.AccountIPConfig{Enabled: true},
+				false,
+			)},
+		}
+
+		require.NoError(t, db.Refresh(ctx))
+		assert.False(t, db.IsAccountIP(ctx, testAccIPv4))
+	}))
+
+	require.True(t, t.Run("refresh_full", func(t *testing.T) {
+		ctx := profiledbtest.ContextWithTimeout(t)
+
+		resp = &profiledb.StorageProfilesResponse{
+			Profiles: []*agd.Profile{newAccountIPProfile(
+				t,
+				profiledbtest.ProfileID,
+				accIPs,
+				false,
+			)},
+		}
+
+		require.NoError(t, db.RefreshFull(ctx))
+		assert.True(t, db.IsAccountIP(ctx, testAccIPv4))
+	}))
+
+	require.True(t, t.Run("refresh_config_disabled", func(t *testing.T) {
+		ctx := profiledbtest.ContextWithTimeout(t)
+
+		resp = &profiledb.StorageProfilesResponse{
+			Profiles: []*agd.Profile{newAccountIPProfile(
+				t,
+				profiledbtest.ProfileID,
+				&agd.AccountIPConfig{Enabled: false, IPs: newAccountIPs(true)},
+				false,
+			)},
+		}
+
+		require.NoError(t, db.Refresh(ctx))
+		assert.False(t, db.IsAccountIP(ctx, testAccIPv4))
+	}))
+}
+
+// TestDefault_IsAccountIP_refreshMultipleProfiles tests that a partial refresh
+// updates the account-address indexes for all profiles of an account, relying
+// on the assumptions documented in Default.setAccountAddrs.
+func TestDefault_IsAccountIP_refreshMultipleProfiles(t *testing.T) {
+	t.Parallel()
+
+	const (
+		profID1 = agd.ProfileID("prof1")
+		profID2 = agd.ProfileID("prof2")
+	)
+
+	accIPs := &agd.AccountIPConfig{
+		Enabled: true,
+		IPs:     newAccountIPs(true),
+	}
+
+	var resp *profiledb.StorageProfilesResponse
+	ps := agdtest.NewProfileStorage()
+	ps.OnProfiles = func(
+		_ context.Context,
+		_ *profiledb.StorageProfilesRequest,
+	) (r *profiledb.StorageProfilesResponse, err error) {
+		return resp, nil
+	}
+
+	db := newProfileDB(t, &profiledb.Config{
+		Storage: ps,
+	})
+
+	require.True(t, t.Run("full_refresh", func(t *testing.T) {
+		ctx := profiledbtest.ContextWithTimeout(t)
+
+		resp = &profiledb.StorageProfilesResponse{
+			Profiles: []*agd.Profile{
+				newAccountIPProfile(t, profID1, accIPs, false),
+				newAccountIPProfile(t, profID2, accIPs, false),
+			},
+		}
+
+		require.NoError(t, db.Refresh(ctx))
+		assert.True(t, db.IsAccountIP(ctx, testAccIPv4))
+	}))
+
+	require.True(t, t.Run("partial_delete_lone_profile", func(t *testing.T) {
+		ctx := profiledbtest.ContextWithTimeout(t)
+
+		// The update contains only the deleted profile, without the account's
+		// surviving profiles, so the account address must still be present.
+		resp = &profiledb.StorageProfilesResponse{
+			Profiles: []*agd.Profile{
+				newAccountIPProfile(t, profID1, accIPs, true),
+			},
+		}
+
+		require.NoError(t, db.Refresh(ctx))
+		assert.True(t, db.IsAccountIP(ctx, testAccIPv4))
+	}))
+
+	require.True(t, t.Run("partial_delete_one_profile", func(t *testing.T) {
+		ctx := profiledbtest.ContextWithTimeout(t)
+
+		resp = &profiledb.StorageProfilesResponse{
+			Profiles: []*agd.Profile{
+				newAccountIPProfile(t, profID1, accIPs, true),
+				newAccountIPProfile(t, profID2, accIPs, false),
+			},
+		}
+
+		require.NoError(t, db.Refresh(ctx))
+		assert.True(t, db.IsAccountIP(ctx, testAccIPv4))
+	}))
+
+	require.True(t, t.Run("partial_delete_all_profiles", func(t *testing.T) {
+		ctx := profiledbtest.ContextWithTimeout(t)
+
+		resp = &profiledb.StorageProfilesResponse{
+			Profiles: []*agd.Profile{
+				newAccountIPProfile(t, profID1, accIPs, true),
+				newAccountIPProfile(t, profID2, accIPs, true),
+			},
+		}
+
+		require.NoError(t, db.Refresh(ctx))
+		assert.False(t, db.IsAccountIP(ctx, testAccIPv4))
+	}))
+
+	require.True(t, t.Run("partial_recreate", func(t *testing.T) {
+		ctx := profiledbtest.ContextWithTimeout(t)
+
+		resp = &profiledb.StorageProfilesResponse{
+			Profiles: []*agd.Profile{
+				newAccountIPProfile(t, profID1, accIPs, false),
+			},
+		}
+
+		require.NoError(t, db.Refresh(ctx))
+		assert.True(t, db.IsAccountIP(ctx, testAccIPv4))
+	}))
+}
+
 func TestDefault_deviceChanges(t *testing.T) {
 	t.Parallel()
 

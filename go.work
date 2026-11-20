@@ -1,6 +1,9 @@
-go 1.27.2
+go 1.27.4
 
 use (
 	.
 	./internal/dnsserver
 )
+
+// See CVE-2026-98432.
+godebug multipathtcp=0

@@ -7,7 +7,7 @@
 # This comment is used to simplify checking local copies of the Makefile.  Bump
 # this number every time a significant change is made to this Makefile.
 #
-# AdGuard-Project-Version: 13
+# AdGuard-Project-Version: 20
 
 # Don't name these macros "GO" etc., because GNU Make apparently makes them
 # exported environment variables with the literal value of "${GO:-go}" and so
@@ -23,12 +23,10 @@ BRANCH = $${BRANCH:-$$(git rev-parse --abbrev-ref HEAD)}
 GOAMD64 = v1
 GOPROXY = https://proxy.golang.org|direct
 GOTELEMETRY = off
-GOTOOLCHAIN = go1.27.2
+GOTOOLCHAIN = go1.27.4
 RACE = 0
 REVISION = $${REVISION:-$$(git rev-parse --short HEAD)}
 
-# TODO(f.setrakov): Remove the bin directory from the paths, as it is no longer
-# needed.
 ENV = env \
 	APP_VERSION="$(APP_VERSION)" \
 	BRANCH="$(BRANCH)" \
@@ -38,7 +36,6 @@ ENV = env \
 	GOTELEMETRY='$(GOTELEMETRY)' \
 	GOTOOLCHAIN='$(GOTOOLCHAIN)' \
 	ONLY="$(ONLY)" \
-	PATH="$${PWD}/bin:$$("$(GO.MACRO)" env GOPATH)/bin:$${PATH}" \
 	RACE='$(RACE)' \
 	REVISION="$(REVISION)" \
 	VERBOSE="$(VERBOSE.MACRO)" \
@@ -46,7 +43,6 @@ ENV = env \
 # Keep the line above blank.
 
 ENV_MISC = env \
-	PATH="$${PWD}/bin:$$("$(GO.MACRO)" env GOPATH)/bin:$${PATH}" \
 	VERBOSE="$(VERBOSE.MACRO)" \
 
 # Keep the line above blank.
@@ -90,8 +86,8 @@ go-os-check:
 txt-lint: ; $(ENV) "$(SHELL)" ./scripts/make/txt-lint.sh
 
 .PHONY: md-lint sh-lint
-md-lint:  ; $(ENV_MISC) "$(SHELL)" ./scripts/make/md-lint.sh
-sh-lint:  ; $(ENV_MISC) "$(SHELL)" ./scripts/make/sh-lint.sh
+md-lint: ; $(ENV_MISC) "$(SHELL)" ./scripts/make/md-lint.sh
+sh-lint: ; $(ENV_MISC) "$(SHELL)" ./scripts/make/sh-lint.sh
 
 # Targets related to AdGuard DNS start here.
 

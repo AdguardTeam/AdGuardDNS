@@ -3,6 +3,7 @@ package agdtest
 import (
 	"context"
 	"net"
+	"net/http"
 	"net/netip"
 	"time"
 
@@ -175,13 +176,19 @@ func (db *DNSDB) Record(ctx context.Context, resp *dns.Msg, ri *agd.RequestInfo)
 // Package errcoll
 
 // type check
-var _ errcoll.Interface = (*ErrorCollector)(nil)
+var _ errcoll.InterfaceHTTP = (*ErrorCollector)(nil)
 
-// ErrorCollector is an [errcoll.Interface] for tests.
+// ErrorCollector is an [errcoll.InterfaceHTTP] for tests.
 //
 // TODO(a.garipov): Actually test the error collection where this is used.
 type ErrorCollector struct {
-	OnCollect func(ctx context.Context, err error)
+	OnCollect        func(ctx context.Context, err error)
+	OnCollectRequest func(
+		ctx context.Context,
+		err error,
+		w http.ResponseWriter,
+		req *http.Request,
+	)
 }
 
 // Collect implements the [errcoll.Interface] interface for *ErrorCollector.
@@ -189,11 +196,30 @@ func (c *ErrorCollector) Collect(ctx context.Context, err error) {
 	c.OnCollect(ctx, err)
 }
 
+// CollectRequest implements the [errcoll.InterfaceHTTP] interface for
+// *ErrorCollector.
+func (c *ErrorCollector) CollectRequest(
+	ctx context.Context,
+	err error,
+	w http.ResponseWriter,
+	req *http.Request,
+) {
+	c.OnCollectRequest(ctx, err, w, req)
+}
+
 // NewErrorCollector returns a new *ErrorCollector all methods of which panic.
 func NewErrorCollector() (c *ErrorCollector) {
 	return &ErrorCollector{
 		OnCollect: func(ctx context.Context, err error) {
 			panic(testutil.UnexpectedCall(ctx, err))
+		},
+		OnCollectRequest: func(
+			ctx context.Context,
+			err error,
+			w http.ResponseWriter,
+			req *http.Request,
+		) {
+			panic(testutil.UnexpectedCall(ctx, err, w, req))
 		},
 	}
 }
@@ -400,6 +426,11 @@ type ProfileDB struct {
 		devType agd.DeviceType,
 	) (p *agd.Profile, d *agd.Device, err error)
 
+	OnIsAccountIP func(
+		ctx context.Context,
+		addr netip.Addr,
+	) (ok bool)
+
 	OnProfileByDedicatedIP func(
 		ctx context.Context,
 		ip netip.Addr,
@@ -436,6 +467,11 @@ func (db *ProfileDB) CreateAutoDevice(
 	devType agd.DeviceType,
 ) (p *agd.Profile, d *agd.Device, err error) {
 	return db.OnCreateAutoDevice(ctx, id, humanID, devType)
+}
+
+// IsAccountIP implements the [profiledb.Interface] interface for *ProfileDB.
+func (db *ProfileDB) IsAccountIP(ctx context.Context, addr netip.Addr) bool {
+	return db.OnIsAccountIP(ctx, addr)
 }
 
 // ProfileByDedicatedIP implements the [profiledb.Interface] interface for
@@ -493,6 +529,10 @@ func NewProfileDB() (db *ProfileDB) {
 			devType agd.DeviceType,
 		) (p *agd.Profile, d *agd.Device, err error) {
 			panic(testutil.UnexpectedCall(ctx, id, humanID, devType))
+		},
+
+		OnIsAccountIP: func(ctx context.Context, addr netip.Addr) (ok bool) {
+			panic(testutil.UnexpectedCall(ctx, addr))
 		},
 
 		OnProfileByDedicatedIP: func(

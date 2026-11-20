@@ -45,7 +45,7 @@ This is not an extensive list. See `../Makefile`.
     - `../internal/geoip/country_generate.go`
     - `../internal/profiledb/internal/fcpb/fc.pb.go`
 
-    You'll need to [install `protoc`][protoc] for the last one.
+    You’ll need to [install `protoc`][protoc] for the last one.
 
     Use the `ONLY` environment variable to generate selected parts. This generates only the backend and file-cache protobuf files:
 
@@ -69,7 +69,7 @@ This is not an extensive list. See `../Makefile`.
 
 - `make go-bench`: Run Go benchmarks.
 
-- `make test`: Currently does the same thing as `make go-test` but is defined both because it's a common target and also in case code in another language appears in the future.
+- `make test`: Currently does the same thing as `make go-test` but is defined both because it’s a common target and also in case code in another language appears in the future.
 
 - `make txt-lint`: Run plain text checkers.
 
@@ -79,9 +79,22 @@ This is not an extensive list. See `../Makefile`.
 
 This is an example on how to run AdGuard DNS locally.
 
+### <a href="#run-script" id="run-script" name="run-script"> Simple way using `run.sh`</a>
+
+You can run AdGuard DNS with minimal configuration using `run.sh` script:
+
+```sh
+sudo ./run.sh
+```
+
+> [!NOTE]
+> NOTE: It may require `sudo`, as the default configuration specifies port `53` for the DNS server.
+
+Script will generate a minimal configuration file in `./config.yaml`, which can be freely edited, as it’s not overwritten.  Before running the server, script sets some required environment variables, which can also be rewritten by user’s environment.
+
 ### <a href="#run-1" id="run-1" name="run-1">Step 1: prepare the TLS certificate and the key</a>
 
-Keeping the test files in the `test` directory since it's added to `.gitignore`:
+Keeping the test files in the `test` directory since it’s added to `.gitignore`:
 
 ```sh
 mkdir test
@@ -144,7 +157,7 @@ make build
 
 ### <a href="#run-6" id="run-6" name="run-6">Step 6: prepare cache data and GeoIP</a>
 
-We'll use the test versions of the GeoIP databases here.
+We’ll use the test versions of the GeoIP databases here.
 
 ```sh
 rm -f -r ./test/cache/
@@ -156,7 +169,7 @@ curl 'https://raw.githubusercontent.com/maxmind/MaxMind-DB/main/test-data/GeoIP2
 
 ### <a href="#run-7" id="run-7" name="run-7">Step 7: run AdGuard DNS</a>
 
-You'll need to supply the following:
+You’ll need to supply the following:
 
 - [`ADULT_BLOCKING_URL`][env-ADULT_BLOCKING_URL]
 - [`BILLSTAT_URL`][env-BILLSTAT_URL]
@@ -183,7 +196,7 @@ Examples below are for the configuration with the following changes:
 
 You may also need to remove `probe_ipv6` if your network does not support IPv6.
 
-If you're using an OS different from Linux, you also need to make these changes:
+If you’re using an OS different from Linux, you also need to make these changes:
 
 - Remove the `interface_listeners` section.
 - Remove `bind_interfaces` from the `default_dns` server configuration and replace it with `bind_addresses`.
@@ -211,6 +224,7 @@ env \
     FILTER_CACHE_PATH='./path/to/filter/cache' \
     FILTER_CACHE_MAX_STALENESS='72h' \
     FILTER_REFRESH_INTERVAL='5s' \
+    FILTERING_ENABLED='1' \
     NEW_REG_DOMAINS_URL='https://raw.githubusercontent.com/ameshkov/stuff/master/DNS/nrd.txt' \
     NODE_NAME='node_name' \
     PROFILES_CACHE_TYPE='none' \
@@ -269,12 +283,12 @@ DoQ:
 VERIFY=0 dnslookup example.org quic://127.0.0.1:8853
 ```
 
-Open `http://127.0.0.1:8081/metrics` to see the server's metrics.
+Open `http://127.0.0.1:8081/metrics` to see the server’s metrics.
 
 DNSCrypt is a bit trickier. You need to open `dnscrypt.yml` and use values from there to generate an SDNS stamp on <https://dnscrypt.info/stamps>.
 
 > [!NOTE]
-> The example below is for a test configuration that won't work for you.
+> The example below is for a test configuration that won’t work for you.
 
 ```sh
 dnslookup example.org sdns://AQcAAAAAAAAADjEyNy4wLjAuMTo1NDQzIAbKgP3dmXybr1DaKIFgKjsc8zSFX4rgT_hFgymSq6w1FzIuZG5zY3J5cHQtY2VydC50ZXN0ZG5z
@@ -293,7 +307,7 @@ The `SO_BINDTODEVICE` features require a Linux machine with a particular IP rout
 
 A simple example:
 
-- If your Docker is installed in a way that doesn't require `sudo` to use it:
+- If your Docker is installed in a way that doesn’t require `sudo` to use it:
 
     ```sh
     sh ./scripts/test/bindtodevice.sh

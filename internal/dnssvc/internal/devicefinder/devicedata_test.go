@@ -91,6 +91,7 @@ func TestDefault_Find_DoHAuth(t *testing.T) {
 			t.Parallel()
 
 			profDB := agdtest.NewProfileDB()
+			profDB.OnIsAccountIP = newOnIsAccountIPFalse()
 			profDB.OnProfileByDeviceID = func(
 				_ context.Context,
 				devID agd.DeviceID,
@@ -295,6 +296,7 @@ func TestDefault_Find_DoH(t *testing.T) {
 	}}
 
 	profDB := agdtest.NewProfileDB()
+	profDB.OnIsAccountIP = newOnIsAccountIPFalse()
 	profDB.OnProfileByDeviceID = newOnProfileByDeviceID(dnssvctest.DeviceID)
 	profDB.OnProfileByHumanID = newOnProfileByHumanID(dnssvctest.ProfileID, dnssvctest.HumanIDLower)
 
@@ -366,6 +368,7 @@ func TestDefault_Find_stdEncrypted(t *testing.T) {
 	}}
 
 	profDB := agdtest.NewProfileDB()
+	profDB.OnIsAccountIP = newOnIsAccountIPFalse()
 	profDB.OnProfileByDeviceID = newOnProfileByDeviceID(dnssvctest.DeviceID)
 	profDB.OnProfileByHumanID = newOnProfileByHumanID(dnssvctest.ProfileID, dnssvctest.HumanIDLower)
 
@@ -466,6 +469,8 @@ func TestDefault_Find_customDomainDoT(t *testing.T) {
 	)
 
 	profDBDefault := agdtest.NewProfileDB()
+	profDBDefault.OnIsAccountIP = newOnIsAccountIPFalse()
+
 	profDBFoundDevID := agdtest.NewProfileDB()
 	profDBFoundDevID.OnProfileByDeviceID = newOnProfileByDeviceID(dnssvctest.DeviceID)
 
@@ -493,6 +498,7 @@ func TestDefault_Find_customDomainDoT(t *testing.T) {
 	}
 
 	profDBFoundOtherDevID := agdtest.NewProfileDB()
+	profDBFoundOtherDevID.OnIsAccountIP = newOnIsAccountIPFalse()
 	profDBFoundOtherDevID.OnProfileByDeviceID = func(
 		ctx context.Context,
 		id agd.DeviceID,
@@ -511,6 +517,7 @@ func TestDefault_Find_customDomainDoT(t *testing.T) {
 	const devIDOtherStr = "dev5678"
 
 	profDBNotFoundDevID := agdtest.NewProfileDB()
+	profDBNotFoundDevID.OnIsAccountIP = newOnIsAccountIPFalse()
 	profDBNotFoundDevID.OnProfileByDeviceID = newOnProfileByDeviceID(devIDOtherStr)
 
 	testCases := []struct {
@@ -632,6 +639,28 @@ func TestDefault_Find_accountIP(t *testing.T) {
 			laddr,
 		)
 	})
+
+	t.Run("partial", func(t *testing.T) {
+		t.Parallel()
+
+		laddr := netip.AddrPortFrom(addr, 853)
+
+		notFoundDB := agdtest.NewProfileDB()
+		notFoundDB.OnIsAccountIP = func(_ context.Context, ip netip.Addr) (ok bool) {
+			return ip == addr
+		}
+		notFoundDB.OnProfileByDeviceID = newOnProfileByDeviceID("other-device")
+
+		testFindCustomDomain(
+			t,
+			customDomainDB,
+			notFoundDB,
+			testCliSrvNameDev,
+			&agd.DeviceResultPartialData{IsAccountIP: true},
+			dnssvctest.ClientAddrPort,
+			laddr,
+		)
+	})
 }
 
 // testFindCustomDomain ensures that [devicefinder.Default.Find] works correctly
@@ -667,6 +696,7 @@ func TestDefault_Find_customDomainDoTHumanID(t *testing.T) {
 	profDBFoundDevID.OnProfileByDeviceID = newOnProfileByDeviceID(dnssvctest.DeviceID)
 
 	profDBFoundHumanID := agdtest.NewProfileDB()
+	profDBFoundHumanID.OnIsAccountIP = newOnIsAccountIPFalse()
 	profDBFoundHumanID.OnProfileByHumanID = newOnProfileByHumanID(
 		dnssvctest.ProfileID,
 		dnssvctest.HumanIDLower,

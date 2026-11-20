@@ -80,6 +80,7 @@ func TestDefault_Find_plainAddrs(t *testing.T) {
 			t.Parallel()
 
 			profDB := agdtest.NewProfileDB()
+			profDB.OnIsAccountIP = newOnIsAccountIPFalse()
 			profDB.OnProfileByDedicatedIP = newOnProfileByDedicatedIP(dnssvctest.DedicatedAddr)
 			profDB.OnProfileByLinkedIP = newOnProfileByLinkedIP(dnssvctest.LinkedAddr)
 
@@ -147,6 +148,7 @@ func TestDefault_Find_plainEDNS(t *testing.T) {
 			t.Parallel()
 
 			profDB := agdtest.NewProfileDB()
+			profDB.OnIsAccountIP = newOnIsAccountIPFalse()
 			profDB.OnProfileByDeviceID = newOnProfileByDeviceID(dnssvctest.DeviceID)
 
 			df := newDefault(t, &devicefinder.Config{
@@ -166,6 +168,7 @@ func TestDefault_Find_deleted(t *testing.T) {
 	t.Parallel()
 
 	profDB := agdtest.NewProfileDB()
+	profDB.OnIsAccountIP = newOnIsAccountIPFalse()
 	profDB.OnProfileByLinkedIP = func(
 		_ context.Context,
 		_ netip.Addr,

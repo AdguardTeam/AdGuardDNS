@@ -57,7 +57,7 @@ type environment struct {
 	DNSCheckRemoteKVURL      *urlutil.URL `env:"DNSCHECK_REMOTEKV_URL"`
 	DNSTapSocketURL          *urlutil.URL `env:"DNSTAP_SOCKET_URL"`
 	FilterIndexAPIURL        *urlutil.URL `env:"FILTER_INDEX_API_URL"`
-	FilterIndexURL           *urlutil.URL `env:"FILTER_INDEX_URL,notEmpty"`
+	FilterIndexURL           *urlutil.URL `env:"FILTER_INDEX_URL"`
 	GeneralSafeSearchURL     *urlutil.URL `env:"GENERAL_SAFE_SEARCH_URL"`
 	LinkedIPTargetURL        *urlutil.URL `env:"LINKED_IP_TARGET_URL"`
 	NewRegDomainsURL         *urlutil.URL `env:"NEW_REG_DOMAINS_URL"`
@@ -144,6 +144,7 @@ type environment struct {
 	CategoryFilterEnabled    strictBool `env:"CATEGORY_FILTER_ENABLED" envDefault:"0"`
 	CrashOutputEnabled       strictBool `env:"CRASH_OUTPUT_ENABLED" envDefault:"0"`
 	CustomDomainsEnabled     strictBool `env:"CUSTOM_DOMAINS_ENABLED" envDefault:"1"`
+	FilteringEnabled         strictBool `env:"FILTERING_ENABLED"`
 	GeneralSafeSearchEnabled strictBool `env:"GENERAL_SAFE_SEARCH_ENABLED" envDefault:"1"`
 	HomoglyphEnabled         strictBool `env:"HOMOGLYPH_ENABLED" envDefault:"0"`
 	LogTimestamp             strictBool `env:"LOG_TIMESTAMP" envDefault:"1"`
@@ -178,11 +179,6 @@ func (envs *environment) Validate() (err error) {
 
 	errs = envs.validateHTTPURLs(errs)
 
-	err = envs.validateCategoryFilterIndex()
-	if err != nil {
-		errs = append(errs, fmt.Errorf("CATEGORY_FILTER_INDEX_URL: %w", err))
-	}
-
 	err = envs.validateWebStaticDir()
 	if err != nil {
 		errs = append(errs, fmt.Errorf("WEB_STATIC_DIR: %w", err))
@@ -198,7 +194,6 @@ func (envs *environment) Validate() (err error) {
 		errs = append(errs, fmt.Errorf("VERBOSE: %w", err))
 	}
 
-	errs = envs.validateFilters(errs)
 	errs = envs.validateCrashOutput(errs)
 	errs = envs.validateCustomDomains(errs)
 	errs = envs.validateDNSCheck(errs)
@@ -209,10 +204,37 @@ func (envs *environment) Validate() (err error) {
 	errs = envs.validateRuntimeThreadGC(errs)
 	errs = envs.validateSessionTickets(errs)
 	errs = envs.validateStandardAccess(errs)
-	errs = envs.validateTyposquatting(errs)
-	errs = envs.validateHomoglyph(errs)
+
+	if envs.FilteringEnabled {
+		errs = envs.validateFilters(errs)
+		errs = envs.validateTyposquatting(errs)
+		errs = envs.validateHomoglyph(errs)
+
+		err = envs.validateCategoryFilterIndex()
+		if err != nil {
+			errs = append(errs, fmt.Errorf("CATEGORY_FILTER_INDEX_URL: %w", err))
+		}
+	}
 
 	return errors.Join(errs...)
+}
+
+// validateFilterIndex returns an error if the FILTER_INDEX_URL environment
+// variable contains an invalid value.
+//
+// TODO(a.garipov):  Validate that the path is not the same as the one used to
+// cache the content of the index.
+func (envs *environment) validateFilterIndex() (err error) {
+	if envs.FilterIndexURL == nil {
+		return errors.ErrNoValue
+	}
+
+	s := envs.FilterIndexURL.Scheme
+	if !strings.EqualFold(s, urlutil.SchemeFile) && !urlutil.IsValidHTTPURLScheme(s) {
+		return errors.Error("not a valid http(s) url or file uri")
+	}
+
+	return nil
 }
 
 // validateFilters appends validation errors to errs if the environment
@@ -220,14 +242,9 @@ func (envs *environment) Validate() (err error) {
 func (envs *environment) validateFilters(orig []error) (errs []error) {
 	errs = orig
 
-	// TODO(a.garipov):  Validate that the path is not the same as the one used
-	// to cache the content of the index.
-	if s := envs.FilterIndexURL.Scheme; !strings.EqualFold(s, urlutil.SchemeFile) &&
-		!urlutil.IsValidHTTPURLScheme(s) {
-		errs = append(errs, fmt.Errorf(
-			"%s: not a valid http(s) url or file uri",
-			"FILTER_INDEX_URL",
-		))
+	err := envs.validateFilterIndex()
+	if err != nil {
+		errs = append(errs, fmt.Errorf("FILTER_INDEX_URL: %w", err))
 	}
 
 	errs = append(errs, validate.Positive("FILTER_REFRESH_INTERVAL", envs.FilterRefreshIvl))
@@ -242,9 +259,10 @@ func (envs *environment) validateFilters(orig []error) (errs []error) {
 // urlEnvData is a helper struct for validation of URLs set in environment
 // variables.
 type urlEnvData struct {
-	url        *urlutil.URL
-	name       string
-	isRequired bool
+	url         *urlutil.URL
+	name        string
+	isFiltering bool
+	isRequired  bool
 }
 
 // validateHTTPURLs appends validation errors to the given errs if HTTP(S) URLs
@@ -252,13 +270,15 @@ type urlEnvData struct {
 // returned as res.
 func (envs *environment) validateHTTPURLs(errs []error) (res []error) {
 	httpOnlyURLs := []*urlEnvData{{
-		url:        envs.AdultBlockingURL,
-		name:       "ADULT_BLOCKING_URL",
-		isRequired: bool(envs.AdultBlockingEnabled),
+		url:         envs.AdultBlockingURL,
+		name:        "ADULT_BLOCKING_URL",
+		isFiltering: true,
+		isRequired:  bool(envs.AdultBlockingEnabled),
 	}, {
-		url:        envs.BlockedServiceIndexURL,
-		name:       "BLOCKED_SERVICE_INDEX_URL",
-		isRequired: bool(envs.BlockedServiceEnabled),
+		url:         envs.BlockedServiceIndexURL,
+		name:        "BLOCKED_SERVICE_INDEX_URL",
+		isFiltering: true,
+		isRequired:  bool(envs.BlockedServiceEnabled),
 	}, {
 		url:        envs.ConsulDNSCheckKVURL,
 		name:       "CONSUL_DNSCHECK_KV_URL",
@@ -268,34 +288,43 @@ func (envs *environment) validateHTTPURLs(errs []error) (res []error) {
 		name:       "CONSUL_DNSCHECK_SESSION_URL",
 		isRequired: envs.ConsulDNSCheckSessionURL != nil,
 	}, {
-		url:        envs.GeneralSafeSearchURL,
-		name:       "GENERAL_SAFE_SEARCH_URL",
-		isRequired: bool(envs.GeneralSafeSearchEnabled),
+		url:         envs.GeneralSafeSearchURL,
+		name:        "GENERAL_SAFE_SEARCH_URL",
+		isFiltering: true,
+		isRequired:  bool(envs.GeneralSafeSearchEnabled),
 	}, {
 		url:        envs.LinkedIPTargetURL,
 		name:       "LINKED_IP_TARGET_URL",
 		isRequired: false,
 	}, {
-		url:        envs.NewRegDomainsURL,
-		name:       "NEW_REG_DOMAINS_URL",
-		isRequired: bool(envs.NewRegDomainsEnabled),
+		url:         envs.NewRegDomainsURL,
+		name:        "NEW_REG_DOMAINS_URL",
+		isFiltering: true,
+		isRequired:  bool(envs.NewRegDomainsEnabled),
 	}, {
 		url:        envs.RuleStatURL,
 		name:       "RULESTAT_URL",
 		isRequired: false,
 	}, {
-		url:        envs.SafeBrowsingURL,
-		name:       "SAFE_BROWSING_URL",
-		isRequired: bool(envs.SafeBrowsingEnabled),
+		url:         envs.SafeBrowsingURL,
+		name:        "SAFE_BROWSING_URL",
+		isFiltering: true,
+		isRequired:  bool(envs.SafeBrowsingEnabled),
 	}, {
-		url:        envs.YoutubeSafeSearchURL,
-		name:       "YOUTUBE_SAFE_SEARCH_URL",
-		isRequired: bool(envs.YoutubeSafeSearchEnabled),
+		url:         envs.YoutubeSafeSearchURL,
+		name:        "YOUTUBE_SAFE_SEARCH_URL",
+		isFiltering: true,
+		isRequired:  bool(envs.YoutubeSafeSearchEnabled),
 	}}
 
 	res = errs
 	for _, urlData := range httpOnlyURLs {
 		if !urlData.isRequired {
+			continue
+		}
+
+		if urlData.isFiltering && bool(!envs.FilteringEnabled) {
+			// Skip validation for filtering envs if filtering is disabled.
 			continue
 		}
 
@@ -372,7 +401,7 @@ func (envs *environment) validateCrashOutput(orig []error) (errs []error) {
 		return errs
 	}
 
-	dirPath := envs.WebStaticDir
+	dirPath := envs.CrashOutputDir
 	if dirPath != "" {
 		err := validateDir(dirPath)
 		if err != nil {
@@ -811,7 +840,7 @@ func (envs *environment) validateRuntimeThreadGC(orig []error) (errs []error) {
 func (envs *environment) buildErrColl(
 	baseLogger *slog.Logger,
 	clock timeutil.Clock,
-) (errColl errcoll.Interface, err error) {
+) (errColl errcoll.InterfaceHTTP, err error) {
 	dsn := envs.SentryDSN
 	if dsn == "stderr" {
 		return errcoll.NewWriterErrorCollector(&errcoll.WriterErrorCollectorConfig{
@@ -834,13 +863,14 @@ func (envs *environment) buildErrColl(
 	return errcoll.NewSentryErrorCollector(cli, l), nil
 }
 
-// debugConf returns a debug HTTP service configuration from environment.
-// logger, geoIP, and clock must not be nil.
+// debugConf returns a debug HTTP service configuration from environment.  All
+// arguments except dnsDB must not be nil.
 func (envs *environment) debugConf(
 	dnsDB dnsdb.Interface,
 	logger *slog.Logger,
 	geoIP geoip.Interface,
 	clock timeutil.Clock,
+	errColl errcoll.InterfaceHTTP,
 ) (conf *debugsvc.Config) {
 	// TODO(a.garipov): Simplify the config if these are guaranteed to always be
 	// the same.
@@ -858,6 +888,7 @@ func (envs *environment) debugConf(
 	}
 
 	conf = &debugsvc.Config{
+		ErrColl:        errColl,
 		DNSDBHandler:   dnsDBHdlr,
 		GeoIP:          geoIP,
 		Clock:          clock,

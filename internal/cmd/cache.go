@@ -37,8 +37,8 @@ type ttlOverride struct {
 	// Min describes the minimum duration for cache item TTL.
 	Min timeutil.Duration `yaml:"min"`
 
-	// Enabled returns true if the cache item TTL could be overwritten with Min
-	// value.
+	// Enabled defines whether the cache item TTL can be overwritten with
+	// [ttlOverride.Min].
 	Enabled bool `yaml:"enabled"`
 }
 
@@ -49,6 +49,8 @@ var _ validate.Interface = (*ttlOverride)(nil)
 func (c *ttlOverride) Validate() (err error) {
 	if c == nil {
 		return errors.ErrNoValue
+	} else if !c.Enabled {
+		return nil
 	}
 
 	return validate.Positive("min", c.Min)

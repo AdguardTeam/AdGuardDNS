@@ -50,9 +50,9 @@ type Config struct {
 	// DNSCheck is the HTTP handler for DNS checks.  It must not be nil.
 	DNSCheck http.Handler
 
-	// ErrColl is used to collect linked IP proxy errors and other errors.  It
-	// must not be nil.
-	ErrColl errcoll.Interface
+	// ErrColl is used to collect HTTP request errors, linked IP proxy errors
+	// and other errors.  It must not be nil.
+	ErrColl errcoll.InterfaceHTTP
 
 	// Metrics is used for the collection of the web service requests
 	// statistics.  It must not be nil.

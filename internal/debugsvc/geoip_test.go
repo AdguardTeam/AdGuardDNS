@@ -67,6 +67,7 @@ func TestService_Start_geoIPAPI(t *testing.T) {
 	}
 
 	c := &debugsvc.Config{
+		ErrColl: testErrColl,
 		APIAddr: localhostAnyPort,
 		GeoIP:   geoIP,
 	}

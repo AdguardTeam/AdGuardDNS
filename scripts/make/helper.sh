@@ -38,6 +38,9 @@ trap not_found EXIT
 #     if there is anything in the command's combined output.
 #
 # 2.  In any case, run_linter adds the program's name to its combined output.
+#
+# TODO(a.garipov):  Remove the -e option and expect all analyzers to set the
+# exit code properly instead.
 run_linter() (
 	set +e
 

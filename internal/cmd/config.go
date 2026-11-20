@@ -1,7 +1,9 @@
 package cmd
 
 import (
+	"context"
 	"fmt"
+	"log/slog"
 	"os"
 
 	"github.com/AdguardTeam/golibs/container"
@@ -133,15 +135,6 @@ func (c *configuration) Validate() (err error) {
 			tlsConf:   c.TLS,
 		},
 	}, {
-		Key:   "safe_browsing",
-		Value: c.SafeBrowsing,
-	}, {
-		Key:   "adult_blocking",
-		Value: c.AdultBlocking,
-	}, {
-		Key:   "filters",
-		Value: c.Filters,
-	}, {
 		Key:   "filtering_groups",
 		Value: c.FilteringGroups,
 	}, {
@@ -191,6 +184,135 @@ func (c *configuration) isProfilesEnabled() (ok bool) {
 // validateWithEnvs validates the configuration taking into account the
 // environment settings.  envs must be valid.
 func (c *configuration) validateWithEnvs(envs *environment) (err error) {
+	var errs []error
+
+	errs = append(errs, c.validateFilteringWithEnvs(envs))
+	errs = append(errs, c.validateRatelimitWithEnvs(envs))
+
+	return errors.Join(errs...)
+}
+
+// validateFilteringWithEnvs validates the filtering configuration taking into
+// account the environment settings.  envs must be valid.
+func (c *configuration) validateFilteringWithEnvs(envs *environment) (err error) {
+	defer func() { err = errors.Annotate(err, "filtering: %w") }()
+
+	if !envs.FilteringEnabled {
+		return nil
+	}
+
+	var errs []error
+
+	errs = validate.Append(errs, "filters", c.Filters)
+	errs = validate.Append(errs, "safe_browsing", c.SafeBrowsing)
+	errs = validate.Append(errs, "adult_blocking", c.AdultBlocking)
+
+	return errors.Join(errs...)
+}
+
+// checkFilteringConf checks the provided filtering configuration and the
+// related envs.  Logs warnings for any potential misconfigurations.  l and c
+// must not be nil, envs must be valid.
+func checkFilteringConf(ctx context.Context, l *slog.Logger, c *configuration, envs *environment) {
+	if envs.FilteringEnabled {
+		return
+	}
+
+	checkFilteringEnvs(ctx, l, envs)
+	checkFilteringGroups(ctx, l, c.FilteringGroups)
+}
+
+// checkFilteringEnvs checks the filtering environment variables while filtering
+// is disabled and logs warnings for any potential misconfigurations.  l and
+// envs must not be nil.
+func checkFilteringEnvs(ctx context.Context, l *slog.Logger, envs *environment) {
+	if envs.RuleStatURL != nil {
+		l.WarnContext(
+			ctx,
+			"filtering is disabled but environment variable is enabled",
+			"env", "RULESTAT_URL",
+		)
+	}
+
+	validators := container.KeyValues[string, strictBool]{{
+		Key:   "ADULT_BLOCKING_ENABLED",
+		Value: envs.AdultBlockingEnabled,
+	}, {
+		Key:   "BLOCKED_SERVICE_ENABLED",
+		Value: envs.BlockedServiceEnabled,
+	}, {
+		Key:   "CATEGORY_FILTER_ENABLED",
+		Value: envs.CategoryFilterEnabled,
+	}, {
+		Key:   "GENERAL_SAFE_SEARCH_ENABLED",
+		Value: envs.GeneralSafeSearchEnabled,
+	}, {
+		Key:   "HOMOGLYPH_ENABLED",
+		Value: envs.HomoglyphEnabled,
+	}, {
+		Key:   "NEW_REG_DOMAINS_ENABLED",
+		Value: envs.NewRegDomainsEnabled,
+	}, {
+		Key:   "SAFE_BROWSING_ENABLED",
+		Value: envs.SafeBrowsingEnabled,
+	}, {
+		Key:   "TYPOSQUATTING_ENABLED",
+		Value: envs.TyposquattingEnabled,
+	}, {
+		Key:   "YOUTUBE_SAFE_SEARCH_ENABLED",
+		Value: envs.YoutubeSafeSearchEnabled,
+	}}
+
+	for _, v := range validators {
+		if !v.Value {
+			continue
+		}
+
+		l.WarnContext(
+			ctx,
+			"filtering is disabled but environment variable is enabled",
+			"env", v.Key,
+		)
+	}
+}
+
+// checkFilteringGroups checks the filtering groups configuration while
+// filtering is disabled and logs warnings for any potential misconfigurations.
+// l must not be nil.
+func checkFilteringGroups(ctx context.Context, l *slog.Logger, fltGrps filteringGroups) {
+	for i, g := range fltGrps {
+		if g.Parental.Enabled {
+			l.WarnContext(
+				ctx,
+				"filtering is disabled but filtering group parental is enabled",
+				"index", i,
+				"id", g.ID,
+			)
+		}
+
+		if g.SafeBrowsing.Enabled {
+			l.WarnContext(
+				ctx,
+				"filtering is disabled but filtering group safe browsing is enabled",
+				"index", i,
+				"id", g.ID,
+			)
+		}
+
+		if g.RuleLists.Enabled {
+			l.WarnContext(
+				ctx,
+				"filtering is disabled but filtering group rule lists are enabled",
+				"index", i,
+				"id", g.ID,
+			)
+		}
+	}
+}
+
+// validateRatelimitWithEnvs validates the rate limit configuration taking into
+// account the environment settings.  envs must be valid.
+func (c *configuration) validateRatelimitWithEnvs(envs *environment) (err error) {
 	defer func() { err = errors.Annotate(err, "ratelimit: %w") }()
 
 	if c.RateLimit == nil {

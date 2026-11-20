@@ -82,6 +82,8 @@ func Main(plugins *plugin.Registry) {
 	// takes additional entities into account.
 	errors.Check(c.validateWithEnvs(envs))
 
+	checkFilteringConf(ctx, baseLogger, c, envs)
+
 	profilesEnabled := c.isProfilesEnabled()
 
 	errors.Check(envs.validateProfilesConf(profilesEnabled))
@@ -106,15 +108,7 @@ func Main(plugins *plugin.Registry) {
 
 	b.startGeoIP(ctx)
 
-	errors.Check(createFilterCacheDirs(envs.FilterCacheDir))
-
-	cw := newWalker(&walkerConfig{
-		logger:   baseLogger,
-		clock:    clock,
-		cacheDir: b.env.FilterCacheDir,
-		maxAge:   envs.FilterCacheMaxStaleness,
-	})
-	cw.walk(ctx)
+	errors.Check(b.initFilterCacheDirs(ctx))
 
 	errors.Check(b.initMsgCloner(ctx))
 

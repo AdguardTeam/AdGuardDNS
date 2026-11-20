@@ -16,6 +16,14 @@ var syncTimeFull = time.Time{}
 // Interface is the local database of user profiles and devices.
 //
 // NOTE:  All returned values must not be modified.
+//
+// All lookup methods, that is all methods with the ProfileBy prefix, return
+// errors that wrap either [ErrProfileNotFound] or [ErrDeviceNotFound], possibly
+// with an annotation.  They must not return any other errors.
+//
+// [Interface.CreateAutoDevice], apart from [ErrProfileNotFound], may also
+// return [DeviceQuotaExceededError] and other errors from [Storage], which are
+// not not-found errors.
 type Interface interface {
 	// CreateAutoDevice creates a new automatic device for the given profile
 	// with the given human-readable device ID and device type.  All arguments
@@ -26,6 +34,10 @@ type Interface interface {
 		humanID agd.HumanID,
 		devType agd.DeviceType,
 	) (p *agd.Profile, d *agd.Device, err error)
+
+	// IsAccountIP returns true if the given addr belongs to some account.  addr
+	// must be valid.
+	IsAccountIP(ctx context.Context, addr netip.Addr) (ok bool)
 
 	// ProfileByDedicatedIP returns the profile and the device identified by its
 	// dedicated DNS server IP address.  ip must be valid.
@@ -76,6 +88,11 @@ func (d *Disabled) CreateAutoDevice(
 	_ agd.DeviceType,
 ) (_ *agd.Profile, _ *agd.Device, _ error) {
 	panic(fmt.Errorf(profilesDBUnexpectedCall, "CreateAutoDevice"))
+}
+
+// IsAccountIP implements the [Interface] interface for *Disabled.
+func (d *Disabled) IsAccountIP(_ context.Context, _ netip.Addr) (_ bool) {
+	panic(fmt.Errorf(profilesDBUnexpectedCall, "IsAccountIP"))
 }
 
 // ProfileByDedicatedIP implements the [Interface] interface for *Disabled.

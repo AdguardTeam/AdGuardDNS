@@ -3,7 +3,7 @@
 # This comment is used to simplify checking local copies of the script.  Bump
 # this number every time a significant change is made to this script.
 #
-# AdGuard-Project-Version: 19
+# AdGuard-Project-Version: 20
 
 set -e -f -o 'pipefail' -u
 
@@ -179,7 +179,7 @@ fi
 run_linter "$go" tool gocyclo --ignore '\.pb\.go$' --over 10 .
 
 # NOTE: For AdGuard DNS, ignore the generated protobuf files.
-run_linter "$go" tool gocognit --ignore '\.pb\.go$' --over 10 .
+run_linter "$go" tool gocognit --exact-recursion --ignore '\.pb\.go$' --over 10 .
 
 run_linter "$go" tool ineffassign work
 

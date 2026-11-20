@@ -3,7 +3,7 @@
 # This comment is used to simplify checking local copies of the Dockerfile.
 # Bump this number every time a significant change is made to this Dockerfile.
 #
-# AdGuard-Project-Version: 11
+# AdGuard-Project-Version: 15
 
 # Dockerfile guidelines:
 #
@@ -27,7 +27,7 @@
 # 6. Add a CACHE_BUSTER argument to stages to be able to rerun the stages if
 #    needed.  Keep it in sync with the files in .github/workflows/.
 
-ARG BASE_IMAGE=adguard/go-builder:1.27.2--1
+ARG BASE_IMAGE=adguard/go-builder:1.27.4--1
 
 # The dependencies stage is needed to install packages and tool dependencies.
 # This is also where binaries like osslsigncode, which may be required for tests
@@ -36,16 +36,17 @@ ARG BASE_IMAGE=adguard/go-builder:1.27.2--1
 # Use fake BRANCH and REVISION values to both prevent git calls and also not
 # ruin the caching with ARGs.
 #
-# NOTE:  Only ADD the files required to install the dependencies.
+# NOTE:  Only COPY the files required to install the dependencies.
 FROM "$BASE_IMAGE" AS dependencies
-ADD Makefile go.mod go.sum /app/
-ADD internal/dnsserver/go.mod internal/dnsserver/go.sum /app/internal/dnsserver/
-ADD scripts /app/scripts
+COPY Makefile go.mod go.sum go.work go.work.sum /app/
+COPY internal/dnsserver/go.mod internal/dnsserver/go.sum /app/internal/dnsserver/
+COPY scripts /app/scripts
 WORKDIR /app
 RUN \
 	--mount=type=cache,id=gocache,target=/root/.cache/go-build \
 	--mount=type=cache,id=gopath,target=/go \
 <<-'EOF'
+#!/bin/sh
 set -e -f -o 'pipefail' -u -x
 make \
 	BRANCH='master' \
@@ -68,12 +69,13 @@ EOF
 # output by the "run_linter -e" checks in ./scripts/make/go-lint.sh.  This may
 # happen in CI, where builds may receive a fresh cache mount.
 FROM dependencies AS linter
-ADD . /app
+COPY . /app
 WORKDIR /app
 RUN \
 	--mount=type=cache,id=gocache,target=/root/.cache/go-build \
 	--mount=type=cache,id=gopath,target=/go \
 <<-'EOF'
+#!/bin/sh
 set -e -f -o 'pipefail' -u -x
 export GOMAXPROCS=2
 make \
@@ -118,6 +120,7 @@ RUN \
 	--mount=type=cache,id=gocache,target=/root/.cache/go-build \
 	--mount=type=cache,id=gopath,target=/go \
 <<-'EOF'
+#!/bin/sh
 set -e -f -o 'pipefail' -u -x
 export GOMAXPROCS=2
 
@@ -160,7 +163,7 @@ exit "$exit_code"
 EOF
 
 # tester-exporter exports the test result to the host machine so that it could
-# parse and analyze it.  This stage should only used in a CI.
+# parse and analyze it.  This stage should only be used in a CI.
 #
 # It the file test-report.xml, which contains test results in the JUnit format.
 #
@@ -176,8 +179,8 @@ ARG CACHE_BUSTER=0
 ARG TEST_REPORTS_DIR=/test-reports
 COPY --from=tester "$TEST_REPORTS_DIR" "$TEST_REPORTS_DIR"
 
-# The builder stage is used to build release artifacts.  Real BRANCH and
-# REVISION must be used here.
+# The builder stage is the last one.  Real BRANCH and REVISION must be used
+# here.
 FROM dependencies AS builder
 ARG APP_VERSION=""
 ARG BRANCH=master
@@ -186,12 +189,13 @@ ARG OUTPUT="agdns"
 ARG RACE=0
 ARG REVISION=0000000000000000000000000000000000000000
 ARG SOURCE_DATE_EPOCH=0
-ADD . /app
+COPY . /app
 WORKDIR /app
 RUN \
 	--mount=type=cache,id=gocache,target=/root/.cache/go-build \
 	--mount=type=cache,id=gopath,target=/go \
 <<-'EOF'
+#!/bin/sh
 set -e -f -o 'pipefail' -u -x
 make \
 	APP_VERSION="$APP_VERSION" \

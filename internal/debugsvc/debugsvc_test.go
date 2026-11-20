@@ -13,6 +13,7 @@ import (
 	"github.com/AdguardTeam/AdGuardDNS/internal/agdcache"
 	"github.com/AdguardTeam/AdGuardDNS/internal/agdtest"
 	"github.com/AdguardTeam/AdGuardDNS/internal/debugsvc"
+	"github.com/AdguardTeam/AdGuardDNS/internal/errcoll"
 	"github.com/AdguardTeam/AdGuardDNS/internal/geoip"
 	"github.com/AdguardTeam/golibs/logutil/slogutil"
 	"github.com/AdguardTeam/golibs/netutil"
@@ -38,10 +39,14 @@ var localhostAnyPort = netip.AddrPortFrom(netutil.IPv4Localhost(), 0)
 // testClock is a common clock for tests.
 var testClock = timeutil.SystemClock{}
 
+// testErrColl is an error collector for tests.
+var testErrColl = agdtest.NewErrorCollector()
+
 func TestService_Start_services(t *testing.T) {
 	t.Parallel()
 
 	c := &debugsvc.Config{
+		ErrColl:        testErrColl,
 		APIAddr:        localhostAnyPort,
 		PrometheusAddr: localhostAnyPort,
 		PprofAddr:      localhostAnyPort,
@@ -113,6 +118,7 @@ func newTestDebugService(tb testing.TB, c *debugsvc.Config) (svc *debugsvc.Servi
 	c.PrometheusAddr = cmp.Or(c.PrometheusAddr, emptyAddr)
 	c.DNSDBHandler = cmp.Or(c.DNSDBHandler, nil)
 	c.GeoIP = cmp.Or[geoip.Interface](c.GeoIP, agdtest.NewGeoIP())
+	c.ErrColl = cmp.Or[errcoll.InterfaceHTTP](c.ErrColl, agdtest.NewErrorCollector())
 
 	// The underlying type of Refreshers is a map, which is incomparable. That's
 	// why we manually check if it is nil.

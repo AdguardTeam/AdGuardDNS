@@ -6,8 +6,10 @@ import (
 	"log/slog"
 	"maps"
 	"math/rand/v2"
+	"net/http"
 	"net/netip"
 	"net/url"
+	"os"
 	"path"
 	"path/filepath"
 	"slices"
@@ -108,7 +110,7 @@ type builder struct {
 	conf           *configuration
 	debugRefrs     debugsvc.Refreshers
 	env            *environment
-	errColl        errcoll.Interface
+	errColl        errcoll.InterfaceHTTP
 	geoIPError     chan error
 	logger         *slog.Logger
 	mtrcNamespace  string
@@ -138,7 +140,7 @@ type builder struct {
 	dnsSvc               *dnssvc.Service
 	dnsSvcCustomDomainDB dnssvc.CustomDomainDB
 	filterMtrc           filter.Metrics
-	filterStorage        *filterstorage.Default
+	filterStorage        filter.Storage
 	filteringGroups      map[agd.FilteringGroupID]*agd.FilteringGroup
 	filterIndexStorage   filterindex.Storage
 	fwdHandler           *forward.Handler
@@ -149,6 +151,7 @@ type builder struct {
 	msgTap               messagetap.Interface
 	newRegDomains        *hashprefix.Filter
 	newRegDomainsHashes  *hashprefix.Storage
+	nonDNSHandler        http.Handler
 	profDBCustomDomainDB profiledb.CustomDomainDB
 	profileDB            profiledb.Interface
 	queryLog             querylog.Interface
@@ -161,7 +164,6 @@ type builder struct {
 	sdeConf              *dnsmsg.StructuredDNSErrorsConfig
 	tlsManager           *tlsconfig.DefaultManager
 	typosquatting        *typosquatting.Filter
-	webSvc               *websvc.Service
 	webSvcCertValidator  websvc.CertificateValidator
 
 	// The fields below are initialized later, just like with the fields above,
@@ -192,7 +194,7 @@ type builderConfig struct {
 	plugins *plugin.Registry
 
 	// errColl is used to collect errors in the entities.  It must not be nil.
-	errColl errcoll.Interface
+	errColl errcoll.InterfaceHTTP
 
 	// profilesEnabled is true if the configuration implies that the profiles
 	// are enabled.
@@ -308,6 +310,40 @@ func (b *builder) initGeoIP(ctx context.Context) {
 	b.logger.DebugContext(ctx, "initialized geoip")
 }
 
+// initFilterCacheDirs creates all the necessary filter subdirectories and
+// starts a file walker that cleans up any stale files in the filter cache.
+func (b *builder) initFilterCacheDirs(ctx context.Context) (err error) {
+	if !b.env.FilteringEnabled {
+		return nil
+	}
+
+	filterCacheDir := b.env.FilterCacheDir
+
+	for _, dir := range []string{
+		filter.SubDirNameCategory,
+		filter.SubDirNameHashPrefix,
+		filter.SubDirNameIndex,
+		filter.SubDirNameRuleList,
+		filter.SubDirNameSafeSearch,
+	} {
+		err = os.MkdirAll(path.Join(filterCacheDir, dir), agd.PermDirDefault)
+		if err != nil {
+			return fmt.Errorf("creating dir %s: %w", dir, err)
+		}
+	}
+
+	cw := newWalker(&walkerConfig{
+		logger:   b.baseLogger,
+		clock:    b.clock,
+		cacheDir: filterCacheDir,
+		maxAge:   b.env.FilterCacheMaxStaleness,
+		errColl:  b.errColl,
+	})
+	cw.walk(ctx)
+
+	return nil
+}
+
 // initMsgCloner initializes the DNS message cloner.
 func (b *builder) initMsgCloner(ctx context.Context) (err error) {
 	mtrc, err := metrics.NewClonerStat(b.mtrcNamespace, b.promRegisterer)
@@ -330,6 +366,10 @@ func (b *builder) initMsgCloner(ctx context.Context) (err error) {
 // functions, including dangerous domains, newly-registered domains, and
 // typosquatting.
 func (b *builder) initSafeBrowsingReplacedConstructor() (err error) {
+	if !b.env.FilteringEnabled {
+		return nil
+	}
+
 	switch strictBool(true) {
 	case
 		b.env.SafeBrowsingEnabled,
@@ -363,6 +403,16 @@ type hashPrefixFilterInitFunc func(
 //   - [builder.initMsgCloner]
 //   - [builder.initSafeBrowsingReplacedConstructor]
 func (b *builder) initHashPrefixFilters(ctx context.Context) (err error) {
+	if !b.env.FilteringEnabled {
+		b.hashMatcher = hashprefix.NewMatcher(nil)
+
+		// TODO(d.kolyshev):  Document that disabling filtering also disables
+		// the DNS TXT API.
+		//
+		// See AGDNS-4724.
+		return nil
+	}
+
 	// TODO(a.garipov):  Make a separate max_size config for hashprefix filters.
 	maxSize := b.conf.Filters.MaxSize
 	cacheDir := path.Join(b.env.FilterCacheDir, filter.SubDirNameHashPrefix)
@@ -806,13 +856,21 @@ func (b *builder) initStandardAccess(ctx context.Context) (err error) {
 		return fmt.Errorf("initializing standard access storage: %w", err)
 	}
 
+	cacheDir := filepath.Join(b.env.FilterCacheDir, filter.SubDirNameIndex)
+	err = os.MkdirAll(cacheDir, agd.PermDirDefault)
+	if err != nil {
+		return fmt.Errorf("creating standard access cache dir: %w", err)
+	}
+
 	updater, err := filterstorage.NewStandardAccess(ctx, &filterstorage.StandardAccessConfig{
 		Clock:      b.clock,
 		BaseLogger: b.baseLogger,
 		Logger:     b.baseLogger.With(slogutil.KeyPrefix, "standard_access_updater"),
 		Getter:     strg,
 		Setter:     stdAcc,
-		CacheDir:   b.env.FilterCacheDir,
+		// TODO(d.kolyshev):  Consider using a dedicated cache directory
+		// instead of the filter cache directory.
+		CacheDir: b.env.FilterCacheDir,
 	})
 	if err != nil {
 		return fmt.Errorf("initializing standard access updater: %w", err)
@@ -877,6 +935,10 @@ func (b *builder) initRuleListIndexStorage() (idx filterindex.RulelistStorage) {
 // The following methods must be called before this one:
 //   - [builder.initHashPrefixFilters]
 func (b *builder) initRuleListStorage(ctx context.Context) (err error) {
+	if !b.env.FilteringEnabled {
+		return nil
+	}
+
 	c := b.conf.Filters
 	refrIvl := time.Duration(b.env.FilterRefreshIvl)
 	refrTimeout := time.Duration(c.RefreshTimeout)
@@ -933,7 +995,7 @@ func (b *builder) initRuleListStorage(ctx context.Context) (err error) {
 func (b *builder) initFilterIndexStorage(ctx context.Context) (err error) {
 	// TODO(a.garipov):  Add rule-list filters and any future filters depending
 	// on the index.
-	if !b.env.TyposquattingEnabled && !b.env.HomoglyphEnabled {
+	if !b.env.FilteringEnabled || (!b.env.TyposquattingEnabled && !b.env.HomoglyphEnabled) {
 		return nil
 	}
 
@@ -969,7 +1031,7 @@ func (b *builder) initFilterIndexStorage(ctx context.Context) (err error) {
 //   - [builder.initHashPrefixFilters]
 //   - [builder.initFilterIndexStorage]
 func (b *builder) initHomoglyphFilter(ctx context.Context) (err error) {
-	if !b.env.HomoglyphEnabled {
+	if !b.env.FilteringEnabled || !b.env.HomoglyphEnabled {
 		return nil
 	}
 
@@ -1030,7 +1092,7 @@ func (b *builder) initHomoglyphFilter(ctx context.Context) (err error) {
 //   - [builder.initHashPrefixFilters]
 //   - [builder.initFilterIndexStorage]
 func (b *builder) initTyposquattingFilter(ctx context.Context) (err error) {
-	if !b.env.TyposquattingEnabled {
+	if !b.env.FilteringEnabled || !b.env.TyposquattingEnabled {
 		return nil
 	}
 
@@ -1095,6 +1157,12 @@ func (b *builder) initTyposquattingFilter(ctx context.Context) (err error) {
 //   - [builder.initRuleListStorage]
 //   - [builder.initTyposquattingFilter]
 func (b *builder) initFilterStorage(ctx context.Context) (err error) {
+	if !b.env.FilteringEnabled {
+		b.filterStorage = filter.EmptyStorage{}
+
+		return nil
+	}
+
 	c := b.conf.Filters
 	refrIvl := time.Duration(c.RefreshIvl)
 	refrTimeout := time.Duration(c.RefreshTimeout)
@@ -1115,7 +1183,7 @@ func (b *builder) initFilterStorage(ctx context.Context) (err error) {
 		}
 	}
 
-	b.filterStorage, err = filterstorage.New(&filterstorage.Config{
+	filterStorage, err := filterstorage.New(&filterstorage.Config{
 		BaseLogger: b.baseLogger,
 		Logger:     b.baseLogger.With(slogutil.KeyPrefix, filter.StoragePrefix),
 		BlockedServices: &filterstorage.BlockedServicesConfig{
@@ -1143,8 +1211,10 @@ func (b *builder) initFilterStorage(ctx context.Context) (err error) {
 			// TODO(a.garipov):  Consider adding a separate parameter here.
 			RefreshTimeout: refrTimeout,
 			// TODO(a.garipov):  Consider adding a separate parameter here.
-			Staleness:          refrIvl,
-			ResultCacheCount:   c.RuleListCache.Size,
+			Staleness: refrIvl,
+			// TODO(a.garipov):  Consider adding a separate parameter here.
+			ResultCacheCount: c.RuleListCache.Size,
+			// TODO(a.garipov):  Consider adding a separate parameter here.
 			ResultCacheEnabled: c.RuleListCache.Enabled,
 			Enabled:            bool(b.env.CategoryFilterEnabled),
 		},
@@ -1187,7 +1257,9 @@ func (b *builder) initFilterStorage(ctx context.Context) (err error) {
 		return fmt.Errorf("creating default filter storage: %w", err)
 	}
 
-	err = b.filterStorage.RefreshInitial(ctx)
+	b.filterStorage = filterStorage
+
+	err = filterStorage.RefreshInitial(ctx)
 	if err != nil {
 		return fmt.Errorf("refreshing default filter storage: %w", err)
 	}
@@ -1195,7 +1267,7 @@ func (b *builder) initFilterStorage(ctx context.Context) (err error) {
 	refr := service.NewRefreshWorker(&service.RefreshWorkerConfig{
 		ContextConstructor: contextutil.NewTimeoutConstructor(refrTimeout),
 		ErrorHandler:       newSlogErrorHandler(b.baseLogger, "filters/storage_refresh"),
-		Refresher:          b.filterStorage,
+		Refresher:          filterStorage,
 		Schedule:           timeutil.NewConstSchedule(refrIvl),
 		RefreshOnShutdown:  false,
 	})
@@ -1206,7 +1278,7 @@ func (b *builder) initFilterStorage(ctx context.Context) (err error) {
 
 	b.sigHdlr.AddService(refr)
 
-	b.debugRefrs[filter.StoragePrefix] = b.filterStorage
+	b.debugRefrs[filter.StoragePrefix] = filterStorage
 
 	b.logger.DebugContext(ctx, "initialized filter storage")
 
@@ -1362,7 +1434,7 @@ func (b *builder) initQueryLog(ctx context.Context) (err error) {
 		RandSeed:  randutil.MustNewSeed(),
 	})
 
-	b.logger.DebugContext(ctx, "initialized file-based query log")
+	b.logger.DebugContext(ctx, "initialized file-based query log", "path", b.env.QueryLogPath)
 
 	return nil
 }
@@ -1390,22 +1462,33 @@ var (
 // The following methods must be called before this one:
 //   - [builder.initMsgCloner]
 func (b *builder) initMsgConstructor(ctx context.Context) (err error) {
-	fltConf := b.conf.Filters
+	edeEnabled := false
+	sdeEnabled := false
+	// TODO(a.garipov):  Consider setting a default TTL.
+	var filteredResponseTTL time.Duration
+	if b.env.FilteringEnabled && b.conf.Filters != nil {
+		fltConf := b.conf.Filters
+
+		edeEnabled = fltConf.EDEEnabled
+		sdeEnabled = fltConf.SDEEnabled
+		filteredResponseTTL = time.Duration(fltConf.ResponseTTL)
+	}
+
 	b.sdeConf = &dnsmsg.StructuredDNSErrorsConfig{
 		Contact: []*url.URL{
 			sdeContactURL,
 		},
 		Justification: sdeJustification,
 		Organization:  sdeOrganization,
-		Enabled:       fltConf.SDEEnabled,
+		Enabled:       sdeEnabled,
 	}
 
 	b.messages, err = dnsmsg.NewConstructor(&dnsmsg.ConstructorConfig{
 		Cloner:              b.cloner,
 		BlockingMode:        &dnsmsg.BlockingModeNullIP{},
 		StructuredErrors:    b.sdeConf,
-		FilteredResponseTTL: time.Duration(fltConf.ResponseTTL),
-		EDEEnabled:          fltConf.EDEEnabled,
+		FilteredResponseTTL: filteredResponseTTL,
+		EDEEnabled:          edeEnabled,
 	})
 	if err != nil {
 		return fmt.Errorf("creating dns message constructor: %w", err)
@@ -2064,6 +2147,12 @@ func (b *builder) initDNSCheck(ctx context.Context) (err error) {
 // initRuleStat initializes the rule statistics.  It also adds the refresher
 // with ID [debugIDRuleStat] to the debug refreshers.
 func (b *builder) initRuleStat(ctx context.Context) (err error) {
+	if !b.env.FilteringEnabled {
+		b.ruleStat = rulestat.Empty{}
+
+		return nil
+	}
+
 	b.ruleStat = b.plugins.RuleStat()
 	if b.ruleStat != nil {
 		b.logger.DebugContext(ctx, "initialized rulestat from plugin")
@@ -2258,12 +2347,18 @@ func (b *builder) initConnLimit(ctx context.Context) (err error) {
 //   - [builder.initDNSCheck]
 //   - [builder.initProfileDB]
 func (b *builder) initWeb(ctx context.Context) (err error) {
+	c := b.conf.Web
+	if c == nil {
+		b.logger.DebugContext(ctx, "web is disabled")
+
+		return nil
+	}
+
 	webSvcMtrc, err := metrics.NewWebSvc(b.mtrcNamespace, b.promRegisterer)
 	if err != nil {
 		return fmt.Errorf("initializing web service: %w", err)
 	}
 
-	c := b.conf.Web
 	webConf, err := c.toInternal(
 		ctx,
 		b.env,
@@ -2279,9 +2374,11 @@ func (b *builder) initWeb(ctx context.Context) (err error) {
 
 	webConf.CertificateValidator = b.webSvcCertValidator
 
-	b.webSvc = websvc.New(webConf)
+	webSvc := websvc.New(webConf)
 
-	err = b.webSvc.Refresh(ctx)
+	b.nonDNSHandler = webSvc.Handler()
+
+	err = webSvc.Refresh(ctx)
 	if err != nil {
 		return fmt.Errorf("web: initial refresh: %w", err)
 	}
@@ -2289,7 +2386,7 @@ func (b *builder) initWeb(ctx context.Context) (err error) {
 	refr := service.NewRefreshWorker(&service.RefreshWorkerConfig{
 		ContextConstructor: contextutil.NewTimeoutConstructor(defaultTimeout),
 		ErrorHandler:       newSlogErrorHandler(b.baseLogger, "websvc_refresh"),
-		Refresher:          b.webSvc,
+		Refresher:          webSvc,
 		// TODO(a.garipov): Consider making configurable.
 		Schedule:          timeutil.NewConstSchedule(5 * time.Minute),
 		RefreshOnShutdown: false,
@@ -2303,11 +2400,11 @@ func (b *builder) initWeb(ctx context.Context) (err error) {
 
 	// The web service is considered critical, so its Start method panics
 	// instead of returning an error.
-	_ = b.webSvc.Start(context.WithoutCancel(ctx))
+	_ = webSvc.Start(context.WithoutCancel(ctx))
 
-	b.sigHdlr.AddService(b.webSvc)
+	b.sigHdlr.AddService(webSvc)
 
-	b.debugRefrs[debugIDWebSvc] = b.webSvc
+	b.debugRefrs[debugIDWebSvc] = webSvc
 
 	b.logger.DebugContext(ctx, "initialized web")
 
@@ -2434,6 +2531,11 @@ func (b *builder) initDNS(ctx context.Context) (err error) {
 	handlerConf := b.conf.Upstream.toInternal(b.baseLogger, b.clock, mtrcListener)
 	b.fwdHandler = forward.NewHandler(handlerConf)
 
+	edeEnabled := false
+	if b.env.FilteringEnabled && b.conf.Filters != nil {
+		edeEnabled = b.conf.Filters.EDEEnabled
+	}
+
 	dnsHdlrsConf := &dnssvc.HandlersConfig{
 		BaseLogger:            b.baseLogger,
 		Cache:                 b.conf.Cache.toInternal(),
@@ -2464,7 +2566,7 @@ func (b *builder) initDNS(ctx context.Context) (err error) {
 		NodeName:              b.env.NodeName,
 		FilteringGroups:       b.filteringGroups,
 		ServerGroups:          b.serverGroups,
-		EDEEnabled:            b.conf.Filters.EDEEnabled,
+		EDEEnabled:            edeEnabled,
 	}
 
 	dnsHdlrs, err := dnssvc.NewHandlers(ctx, dnsHdlrsConf)
@@ -2482,7 +2584,7 @@ func (b *builder) initDNS(ctx context.Context) (err error) {
 		ConnLimiter:             b.connLimit,
 		ErrColl:                 b.errColl,
 		MessageTap:              b.msgTap,
-		NonDNS:                  b.webSvc.Handler(),
+		NonDNS:                  b.nonDNSHandler,
 		PrometheusRegisterer:    b.promRegisterer,
 		MetricsNamespace:        b.mtrcNamespace,
 		ServerGroups:            b.serverGroups,
@@ -2593,7 +2695,7 @@ func (b *builder) mustStartDNS(ctx context.Context) {
 //   - [builder.initRuntimeThreadGC]
 //   - [builder.initWeb]
 func (b *builder) mustInitDebugSvc(ctx context.Context) {
-	debugSvcConf := b.env.debugConf(b.dnsDB, b.baseLogger, b.geoIP, b.clock)
+	debugSvcConf := b.env.debugConf(b.dnsDB, b.baseLogger, b.geoIP, b.clock, b.errColl)
 	debugSvcConf.Manager = b.cacheManager
 	debugSvcConf.Refreshers = b.debugRefrs
 	debugSvc := debugsvc.New(debugSvcConf)

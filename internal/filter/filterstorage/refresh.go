@@ -218,6 +218,7 @@ func (s *Default) initDomainFilter(cat *categoryData) (df *domain.Filter, err er
 		CacheCount:       s.categoryDomainsResCacheCount,
 		MaxSize:          s.categoryDomainsMaxSize,
 		SubDomainNum:     s.domainFilterSubDomainNum,
+		CacheEnabled:     s.categoryDomainsResCacheEnabled,
 	})
 }
 

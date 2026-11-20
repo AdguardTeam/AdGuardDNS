@@ -71,6 +71,10 @@ func (c *ddrConfig) toInternal(msgs *dnsmsg.Constructor) (conf *dnssvc.DDRConfig
 		Enabled: c.Enabled,
 	}
 
+	if !c.Enabled {
+		return conf
+	}
+
 	conf.DeviceTargets, conf.DeviceRecordTemplates = ddrRecsToSVCBTmpls(msgs, c.DeviceRecords)
 	conf.PublicTargets, conf.PublicRecordTemplates = ddrRecsToSVCBTmpls(msgs, c.PublicRecords)
 
@@ -139,6 +143,8 @@ var _ validate.Interface = (*ddrConfig)(nil)
 func (c *ddrConfig) Validate() (err error) {
 	if c == nil {
 		return errors.ErrNoValue
+	} else if !c.Enabled {
+		return nil
 	}
 
 	var errs []error

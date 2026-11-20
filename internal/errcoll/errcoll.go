@@ -6,6 +6,7 @@ import (
 	"context"
 	"fmt"
 	"log/slog"
+	"net/http"
 
 	"github.com/AdguardTeam/golibs/logutil/slogutil"
 	"github.com/AdguardTeam/golibs/service"
@@ -15,6 +16,22 @@ import (
 // about errors, possibly sending them to a remote location.
 type Interface interface {
 	Collect(ctx context.Context, err error)
+}
+
+// InterfaceHTTP is an extension of [Interface] that can also collect HTTP
+// request information for richer error context.
+type InterfaceHTTP interface {
+	Interface
+
+	// CollectRequest processes information about panics if they occur during
+	// the handling of the request, possibly sending them to a remote location.
+	// w and req must not be nil.  The method must not panic.
+	CollectRequest(
+		ctx context.Context,
+		err error,
+		w http.ResponseWriter,
+		req *http.Request,
+	)
 }
 
 // Collect is a helper method for reporting non-critical errors.  It writes the

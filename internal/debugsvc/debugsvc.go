@@ -12,6 +12,7 @@ import (
 
 	"github.com/AdguardTeam/AdGuardDNS/internal/agdcache"
 	"github.com/AdguardTeam/AdGuardDNS/internal/agdhttp"
+	"github.com/AdguardTeam/AdGuardDNS/internal/errcoll"
 	"github.com/AdguardTeam/AdGuardDNS/internal/geoip"
 	"github.com/AdguardTeam/golibs/container"
 	"github.com/AdguardTeam/golibs/logutil/slogutil"
@@ -29,6 +30,7 @@ type Service struct {
 	cacheHdlr *cacheHandler
 	geoIPHdlr *geoIPHandler
 	dnsDB     http.Handler
+	errColl   errcoll.InterfaceHTTP
 
 	// servers are the servers of this service by their address.  Map entries
 	// must not be nil.
@@ -53,6 +55,10 @@ type Config struct {
 	// addresses in requests and responses.  It must not be nil.
 	GeoIP geoip.Interface
 
+	// ErrColl is used to collect HTTP request errors and other errors.  It must
+	// not be nil.
+	ErrColl errcoll.InterfaceHTTP
+
 	Logger         *slog.Logger
 	Manager        *agdcache.DefaultManager
 	Refreshers     Refreshers
@@ -76,7 +82,9 @@ const (
 // New returns a new properly initialized *Service.
 func New(c *Config) (svc *Service) {
 	svc = &Service{
-		logger: c.Logger,
+		dnsDB:   c.DNSDBHandler,
+		errColl: c.ErrColl,
+		logger:  c.Logger,
 		refrHdlr: &refreshHandler{
 			clock: c.Clock,
 			refrs: c.Refreshers,
@@ -88,7 +96,6 @@ func New(c *Config) (svc *Service) {
 			geoIP: c.GeoIP,
 		},
 		servers: map[string]*server{},
-		dnsDB:   c.DNSDBHandler,
 	}
 
 	groups := container.KeyValues[netip.AddrPort, HandlerGroup]{{
@@ -153,7 +160,8 @@ func (svc *Service) initServer(addr netip.AddrPort, handlerGroup []HandlerGroup)
 
 		srvHdrMw := httputil.ServerHeaderMiddleware(agdhttp.UserAgent())
 		reqIDMw := httputil.NewRequestIDMiddleware()
-		handler := httputil.Wrap(mux, srvHdrMw, reqIDMw)
+		errCollMw := errcoll.NewMiddleware(svc.errColl)
+		handler := httputil.Wrap(mux, reqIDMw, errCollMw, srvHdrMw)
 		l := svc.logger.With("name", groupName)
 
 		// #nosec G112 -- Do not set the timeouts, since debug/pprof and

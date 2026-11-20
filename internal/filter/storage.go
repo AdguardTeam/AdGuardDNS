@@ -22,3 +22,20 @@ type Storage interface {
 	// must not be used after this call.
 	Dispose(f Interface)
 }
+
+// EmptyStorage is a [Storage] implementation that always returns [Empty]
+// filter interface implementation.
+type EmptyStorage struct{}
+
+// type check
+var _ Storage = EmptyStorage{}
+
+// ForConfig implements the [Storage] interface for EmptyStorage.  It always
+// returns the existing [Empty] filter that matches nothing.
+func (EmptyStorage) ForConfig(_ context.Context, _ Config) (f Interface) {
+	return Empty{}
+}
+
+// Dispose implements the [Storage] interface for EmptyStorage.  It does
+// nothing.
+func (EmptyStorage) Dispose(_ Interface) {}

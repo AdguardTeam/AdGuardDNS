@@ -70,6 +70,7 @@ func TestService_Start_refreshAPI(t *testing.T) {
 			c := &debugsvc.Config{
 				APIAddr:    localhostAnyPort,
 				Refreshers: refreshers,
+				ErrColl:    testErrColl,
 			}
 
 			svc := newTestDebugService(t, c)
@@ -139,6 +140,7 @@ func TestService_Start_refreshAPIErrors(t *testing.T) {
 
 	c := &debugsvc.Config{
 		APIAddr: localhostAnyPort,
+		ErrColl: testErrColl,
 	}
 
 	svc := newTestDebugService(t, c)

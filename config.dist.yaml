@@ -254,6 +254,9 @@ web:
   error_500: './test/error_500.html'
   # Timeout for server operations
   timeout: 1m
+# The safe_browsing, adult_blocking, and filters sections are required when
+# FILTERING_ENABLED is set to 1.  When it is set to 0, they are optional and
+# ignored.
 # AdGuard general safe browsing filter configuration.
 safe_browsing:
   block_host: 'standard-block.dns.adguard.com'

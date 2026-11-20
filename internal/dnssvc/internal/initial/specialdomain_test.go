@@ -157,6 +157,21 @@ func TestMiddleware_Wrap_specialDomain(t *testing.T) {
 		name:       "disable_ddr_with_account_ip",
 		wantRCode:  dns.RcodeNameError,
 		ddrEnabled: true,
+	}, {
+		reqInfo:    newSpecDomReqInfoPartial(t, true, nil, initial.DDRDomain, dns.TypeSVCB),
+		name:       "ddr_acc_ip_nodata",
+		wantRCode:  dns.RcodeSuccess,
+		ddrEnabled: true,
+	}, {
+		reqInfo:    newSpecDomReqInfoPartial(t, true, nil, initial.DDRDomain, dns.TypeSVCB),
+		name:       "ddr_acc_ip_nxdomain",
+		wantRCode:  dns.RcodeNameError,
+		ddrEnabled: false,
+	}, {
+		reqInfo:    newSpecDomReqInfoPartial(t, false, nil, initial.DDRDomain, dns.TypeSVCB),
+		name:       "ddr_not_acc_ip",
+		wantRCode:  dns.RcodeSuccess,
+		ddrEnabled: true,
 	}}
 
 	for _, tc := range testCases {
@@ -230,6 +245,27 @@ func newSpecDomReqInfo(
 	}
 
 	return ri
+}
+
+// newSpecDomReqInfoPartial is a helper that creates an *agd.RequestInfo with a
+// partial device result from the given parameters.
+func newSpecDomReqInfoPartial(
+	tb testing.TB,
+	isAccountIP bool,
+	fltGrp *agd.FilteringGroup,
+	host string,
+	qtype dnsmsg.RRType,
+) (ri *agd.RequestInfo) {
+	tb.Helper()
+
+	return &agd.RequestInfo{
+		Messages:       agdtest.NewConstructor(tb),
+		FilteringGroup: fltGrp,
+		DeviceResult:   &agd.DeviceResultPartialData{IsAccountIP: isAccountIP},
+		Host:           host,
+		QClass:         dns.ClassINET,
+		QType:          qtype,
+	}
 }
 
 // newSpecDomHandler is a helper that creates a DNS handler for the

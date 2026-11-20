@@ -59,7 +59,7 @@ type DDRConfig struct {
 	// devices.
 	DeviceRecordTemplates []*dns.SVCB
 
-	// PubilcRecordTemplates are used to respond to DDR queries from
+	// PublicRecordTemplates are used to respond to DDR queries from
 	// unrecognized devices.
 	PublicRecordTemplates []*dns.SVCB
 

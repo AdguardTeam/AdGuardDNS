@@ -13,6 +13,7 @@ import (
 	"github.com/AdguardTeam/AdGuardDNS/internal/agd"
 	"github.com/AdguardTeam/AdGuardDNS/internal/errcoll"
 	"github.com/AdguardTeam/AdGuardDNS/internal/profiledb/internal"
+	"github.com/AdguardTeam/golibs/container"
 	"github.com/AdguardTeam/golibs/errors"
 	"github.com/AdguardTeam/golibs/logutil/slogutil"
 	"github.com/AdguardTeam/golibs/osutil"
@@ -28,6 +29,9 @@ type Default struct {
 	logger *slog.Logger
 
 	// mapsMu protects:
+	//   - accountIDToAddrs
+	//   - accountIDToProfileIDs
+	//   - addrsToAccountID
 	//   - dedicatedIPToDeviceID
 	//   - deviceIDToProfileID
 	//   - devices
@@ -65,6 +69,21 @@ type Default struct {
 
 	// devices maps device IDs to device records.
 	devices map[agd.DeviceID]*agd.Device
+
+	// accountIDToAddrs maps non-empty account IDs to the set of their account
+	// IP addresses.  It is used to update [Default.addrsToAccountID] without
+	// iterating over all profiles.  See [Default.setAccountAddrs].
+	accountIDToAddrs map[agd.AccountID]*container.MapSet[netip.Addr]
+
+	// accountIDToProfileIDs maps non-empty account IDs to the set of their
+	// non-deleted profile IDs.  It is used to find out whether an account still
+	// has profiles after one of them is deleted.  See
+	// [Default.setAccountAddrs].
+	accountIDToProfileIDs map[agd.AccountID]*container.MapSet[agd.ProfileID]
+
+	// addrsToAccountID maps non-empty accounts IP addresses to the IDs of their
+	// accounts.
+	addrsToAccountID map[netip.Addr]agd.AccountID
 
 	// dedicatedIPToDeviceID maps dedicated IP addresses to the IDs of their
 	// devices.
@@ -120,8 +139,7 @@ type humanIDKey struct {
 }
 
 // New returns a new default in-memory profile database with a filesystem cache.
-// db is not nil if the error is from getting the file cache.  c must not be nil
-// and must be valid.
+// c must not be nil and must be valid.
 func New(c *Config) (db *Default, err error) {
 	db = &Default{
 		logger:                c.Logger,
@@ -138,6 +156,9 @@ func New(c *Config) (db *Default, err error) {
 		lastFullSyncError:     time.Time{},
 		profiles:              make(map[agd.ProfileID]*agd.Profile),
 		devices:               make(map[agd.DeviceID]*agd.Device),
+		accountIDToAddrs:      make(map[agd.AccountID]*container.MapSet[netip.Addr]),
+		accountIDToProfileIDs: make(map[agd.AccountID]*container.MapSet[agd.ProfileID]),
+		addrsToAccountID:      make(map[netip.Addr]agd.AccountID),
 		deviceIDToProfileID:   make(map[agd.DeviceID]agd.ProfileID),
 		dedicatedIPToDeviceID: make(map[netip.Addr]agd.DeviceID),
 		humanIDToDeviceID:     make(map[humanIDKey]agd.DeviceID),
@@ -181,22 +202,12 @@ func (db *Default) Refresh(ctx context.Context) (err error) {
 		ctx = requestid.ContextWithRequestID(ctx, reqID)
 	}
 
-	var profNum, devNum uint
+	var respProfNum, respDevNum uint
 	startTime := db.clock.Now()
 	defer func() {
+		d := db.clock.Now().Sub(startTime)
 		err = errors.Annotate(err, "req %s: %w", reqID)
-		if err != nil {
-			errcoll.Collect(ctx, db.errColl, db.logger, "refreshing profiledb", err)
-		}
-
-		db.metrics.SetProfilesAndDevicesNum(ctx, uint(len(db.profiles)), uint(len(db.devices)))
-		db.metrics.HandleProfilesUpdate(ctx, &UpdateMetrics{
-			ProfilesNum: profNum,
-			DevicesNum:  devNum,
-			Duration:    db.clock.Now().Sub(startTime),
-			IsSuccess:   err == nil,
-			IsFullSync:  false,
-		})
+		db.updRefrMtrc(ctx, err, d, respProfNum, respDevNum, false)
 	}()
 
 	resp, err := db.fetchProfiles(ctx, false)
@@ -204,13 +215,18 @@ func (db *Default) Refresh(ctx context.Context) (err error) {
 		return fmt.Errorf("fetching profiles: %w", err)
 	}
 
+	// Now that the response data is received, the numbers might change, so
+	// defer an update of it.
+	var totalProfNum, totalDevNum uint
+	defer func() { db.metrics.SetProfilesAndDevicesNum(ctx, totalProfNum, totalDevNum) }()
+
 	profiles := resp.Profiles
 	devices := resp.Devices
 
-	profNum = uint(len(profiles))
-	devNum = uint(len(devices))
+	respProfNum = uint(len(profiles))
+	respDevNum = uint(len(devices))
 
-	db.setProfiles(ctx, profiles, devices, resp.DeviceChanges)
+	totalProfNum, totalDevNum = db.setProfiles(ctx, profiles, devices, resp.DeviceChanges)
 
 	if db.clock.Now().Sub(db.lastCacheSync) >= db.cacheIvl {
 		return db.storeCache(ctx)
@@ -219,21 +235,61 @@ func (db *Default) Refresh(ctx context.Context) (err error) {
 	return nil
 }
 
+// updRefrMtrc updates the metrics of the database based on the given values.
+// It also reports the error, if any.
+func (db *Default) updRefrMtrc(
+	ctx context.Context,
+	err error,
+	duration time.Duration,
+	respProfNum uint,
+	respDevNum uint,
+	isFullSync bool,
+) {
+	if err != nil {
+		msg := "refreshing profiledb"
+		if isFullSync {
+			msg = "full refreshing profiledb"
+		}
+
+		errcoll.Collect(ctx, db.errColl, db.logger, msg, err)
+	}
+
+	db.metrics.HandleProfilesUpdate(ctx, &UpdateMetrics{
+		ProfilesNum: respProfNum,
+		DevicesNum:  respDevNum,
+		Duration:    duration,
+		IsSuccess:   err == nil,
+		IsFullSync:  isFullSync,
+	})
+}
+
 // setProfiles adds or updates the data for all profiles and devices from a
-// non-full sync.
+// non-full sync.  It returns the total number of profiles and devices after
+// applying the changes.  The elements of all slices must not be nil.
 func (db *Default) setProfiles(
 	ctx context.Context,
 	profiles []*agd.Profile,
 	devices []*agd.Device,
 	devChanges map[agd.ProfileID]*StorageDeviceChange,
-) {
+) (totalProfNum, totalDevNum uint) {
 	db.mapsMu.Lock()
 	defer db.mapsMu.Unlock()
 
+	accIDs := container.NewMapSet[agd.AccountID]()
 	for _, p := range profiles {
+		prev, ok := db.profiles[p.ID]
+		if ok {
+			accIDs.Add(prev.AccountID)
+
+			db.removeProfileFromAccount(prev)
+		}
+
 		db.applyChanges(p, devChanges[p.ID])
 
 		db.profiles[p.ID] = p
+		db.addProfileToAccount(p)
+
+		accIDs.Add(p.AccountID)
 
 		err := db.setProfileCerts(ctx, p)
 		if err != nil {
@@ -247,14 +303,15 @@ func (db *Default) setProfiles(
 
 		if p.Deleted {
 			// The deleted profiles are included in profiles slice only if it is
-			// not a full sync.  If setProfiles is called when loading from
-			// cache, the profiles slice does not include the deleted profiles,
-			// so we can update metric correctly.
+			// not a full sync.
 			db.metrics.IncrementDeleted(ctx)
 		}
 	}
 
+	db.setAccountAddrs(accIDs)
 	db.setDevices(ctx, devices)
+
+	return uint(len(db.profiles)), uint(len(db.devices))
 }
 
 // applyChanges adds the data from the previous profile, if any, and device
@@ -307,6 +364,145 @@ func (db *Default) setProfileCerts(ctx context.Context, p *agd.Profile) (err err
 	}
 
 	return errors.Join(errs...)
+}
+
+// setAccountAddrs updates the account-address indexes for the given accounts.
+// db.mapsMu must be locked for writing.
+//
+// It relies on the following assumptions:
+//
+//  1. All account-related data in all profiles of an account is the same.
+//
+//  2. An update caused by a change in account-related data contains all
+//     profiles of that account.
+//
+// Deleted profiles keep their account IDs, so the IDs of all non-deleted
+// profiles of an account are indexed in [Default.accountIDToProfileIDs].  This
+// allows recomputing the addresses of an affected account from that account's
+// profiles alone, without iterating over all profiles stored in the database.
+func (db *Default) setAccountAddrs(accIDs *container.MapSet[agd.AccountID]) {
+	for accID := range accIDs.Range {
+		if accID == agd.AccountIDEmpty {
+			continue
+		}
+
+		db.setAccountAddrsFor(accID)
+	}
+}
+
+// setAccountAddrsFor recomputes the account-address indexes for a single
+// account from the non-deleted profiles of that account stored in the database.
+// If the account has no non-deleted profiles left, its addresses are removed
+// from the indexes. accID must not be [agd.AccountIDEmpty].  db.mapsMu must be
+// locked for writing.
+func (db *Default) setAccountAddrsFor(accID agd.AccountID) {
+	db.clearAccountAddrs(accID)
+
+	profIDs, ok := db.accountIDToProfileIDs[accID]
+	if !ok {
+		return
+	}
+
+	for profID := range profIDs.Range {
+		var p *agd.Profile
+		p, ok = db.profiles[profID]
+		if !ok {
+			continue
+		}
+
+		db.addProfileAccountAddrs(p)
+	}
+}
+
+// clearAccountAddrs removes the addresses of the given account from the
+// account-addresses indexes.  db.mapsMu must be locked for writing.  accID must
+// not be [agd.AccountIDEmpty].
+func (db *Default) clearAccountAddrs(accID agd.AccountID) {
+	addrs, ok := db.accountIDToAddrs[accID]
+	if !ok {
+		return
+	}
+
+	for _, addr := range addrs.Values() {
+		delete(db.addrsToAccountID, addr)
+	}
+
+	delete(db.accountIDToAddrs, accID)
+}
+
+// addProfileToAccount adds the ID of the given non-deleted profile to the set
+// of profile IDs of its account.  p must not be nil.  db.mapsMu must be locked
+// for writing.
+func (db *Default) addProfileToAccount(p *agd.Profile) {
+	if p.Deleted {
+		return
+	}
+
+	accID := p.AccountID
+	if accID == agd.AccountIDEmpty {
+		return
+	}
+
+	profIDs, ok := db.accountIDToProfileIDs[accID]
+	if !ok {
+		profIDs = container.NewMapSet[agd.ProfileID]()
+		db.accountIDToProfileIDs[accID] = profIDs
+	}
+
+	profIDs.Add(p.ID)
+}
+
+// removeProfileFromAccount removes the ID of the given non-deleted profile from
+// the set of profile IDs of its account.  p must not be nil.  db.mapsMu must be
+// locked for writing.
+func (db *Default) removeProfileFromAccount(p *agd.Profile) {
+	if p.Deleted {
+		return
+	}
+
+	accID := p.AccountID
+	if accID == agd.AccountIDEmpty {
+		return
+	}
+
+	profIDs, ok := db.accountIDToProfileIDs[accID]
+	if !ok {
+		return
+	}
+
+	profIDs.Delete(p.ID)
+	if profIDs.Len() == 0 {
+		delete(db.accountIDToProfileIDs, accID)
+	}
+}
+
+// addProfileAccountAddrs adds the enabled account IP addresses of the given p
+// to the account-addresses indexes.  db.mapsMu must be locked for writing.  p
+// must not be nil.
+func (db *Default) addProfileAccountAddrs(p *agd.Profile) {
+	if p.Deleted || !p.AccountIPConfig.Enabled {
+		return
+	}
+
+	accID := p.AccountID
+	if accID == agd.AccountIDEmpty {
+		return
+	}
+
+	addrs, ok := db.accountIDToAddrs[accID]
+	if !ok {
+		addrs = container.NewMapSet[netip.Addr]()
+		db.accountIDToAddrs[accID] = addrs
+	}
+
+	for _, accIP := range p.AccountIPConfig.IPs {
+		if !accIP.Enabled {
+			continue
+		}
+
+		db.addrsToAccountID[accIP.Address] = accID
+		addrs.Add(accIP.Address)
+	}
 }
 
 // setDevices adds or updates the data for the given devices.  db.mapsMu must be
@@ -363,22 +559,12 @@ func (db *Default) refreshFull(ctx context.Context) (err error) {
 		ctx = requestid.ContextWithRequestID(ctx, reqID)
 	}
 
-	var profNum, devNum uint
+	var respProfNum, respDevNum uint
 	startTime := db.clock.Now()
 	defer func() {
+		d := db.clock.Now().Sub(startTime)
 		err = errors.Annotate(err, "req %s: %w", reqID)
-		if err != nil {
-			errcoll.Collect(ctx, db.errColl, db.logger, "full refreshing profiledb", err)
-		}
-
-		db.metrics.SetProfilesAndDevicesNum(ctx, uint(len(db.profiles)), uint(len(db.devices)))
-		db.metrics.HandleProfilesUpdate(ctx, &UpdateMetrics{
-			ProfilesNum: profNum,
-			DevicesNum:  devNum,
-			Duration:    db.clock.Now().Sub(startTime),
-			IsSuccess:   err == nil,
-			IsFullSync:  true,
-		})
+		db.updRefrMtrc(ctx, err, d, respProfNum, respDevNum, true)
 	}()
 
 	resp, err := db.fetchProfiles(ctx, true)
@@ -388,13 +574,18 @@ func (db *Default) refreshFull(ctx context.Context) (err error) {
 		return fmt.Errorf("fetching profiles: full sync: %w", err)
 	}
 
+	// Now that the response data is received, the numbers might change, so
+	// defer an update of it.
+	var totalProfNum, totalDevNum uint
+	defer func() { db.metrics.SetProfilesAndDevicesNum(ctx, totalProfNum, totalDevNum) }()
+
 	profiles := resp.Profiles
 	devices := resp.Devices
 
-	profNum = uint(len(profiles))
-	devNum = uint(len(devices))
+	respProfNum = uint(len(profiles))
+	respDevNum = uint(len(devices))
 
-	db.setProfilesFull(ctx, profiles, devices)
+	totalProfNum, totalDevNum = db.setProfilesFull(ctx, profiles, devices)
 
 	db.lastFullSync = db.clock.Now()
 	db.lastFullSyncError = time.Time{}
@@ -546,23 +737,29 @@ func (db *Default) loadFileCache(ctx context.Context) (err error) {
 		return nil
 	}
 
-	db.setProfilesFull(ctx, c.Profiles, c.Devices)
+	totalProfNum, totalDevNum := db.setProfilesFull(ctx, c.Profiles, c.Devices)
+	db.metrics.SetProfilesAndDevicesNum(ctx, totalProfNum, totalDevNum)
 	db.syncTime, db.lastFullSync, db.lastCacheSync = c.SyncTime, c.SyncTime, c.SyncTime
 
 	return nil
 }
 
 // setProfilesFull adds the data for all profiles and devices after a full sync.
+// It returns the total number of profiles and devices after applying the
+// changes.  The elements of all slices must not be nil.
 func (db *Default) setProfilesFull(
 	ctx context.Context,
 	profiles []*agd.Profile,
 	devices []*agd.Device,
-) {
+) (totalProfNum, totalDevNum uint) {
 	db.mapsMu.Lock()
 	defer db.mapsMu.Unlock()
 
 	clear(db.profiles)
 	clear(db.devices)
+	clear(db.accountIDToAddrs)
+	clear(db.accountIDToProfileIDs)
+	clear(db.addrsToAccountID)
 	clear(db.dedicatedIPToDeviceID)
 	clear(db.deviceIDToProfileID)
 	clear(db.humanIDToDeviceID)
@@ -570,8 +767,12 @@ func (db *Default) setProfilesFull(
 
 	db.customDomainDB.DeleteAllWellKnownPaths(ctx)
 
+	accIDs := container.NewMapSet[agd.AccountID]()
 	for i, p := range profiles {
 		db.profiles[p.ID] = p
+		db.addProfileToAccount(p)
+
+		accIDs.Add(p.AccountID)
 
 		for devID := range p.DeviceIDs.Range {
 			db.deviceIDToProfileID[devID] = p.ID
@@ -584,7 +785,10 @@ func (db *Default) setProfilesFull(
 		}
 	}
 
+	db.setAccountAddrs(accIDs)
 	db.setDevices(ctx, devices)
+
+	return uint(len(db.profiles)), uint(len(db.devices))
 }
 
 // type check
@@ -639,6 +843,16 @@ func (db *Default) CreateAutoDevice(
 	}()
 
 	return p, d, nil
+}
+
+// IsAccountIP implements the [Interface] interface for *Default.
+func (db *Default) IsAccountIP(_ context.Context, addr netip.Addr) (ok bool) {
+	db.mapsMu.RLock()
+	defer db.mapsMu.RUnlock()
+
+	_, ok = db.addrsToAccountID[addr]
+
+	return ok
 }
 
 // ProfileByDedicatedIP implements the [Interface] interface for *Default.  ip

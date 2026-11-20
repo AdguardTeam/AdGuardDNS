@@ -38,6 +38,9 @@ var testCertValidator = websvc.RejectCertificateValidator{}
 // localhostZeroPort is a common used default host and dynamic port.
 var localhostZeroPort = netip.AddrPortFrom(netutil.IPv4Localhost(), 0)
 
+// testErrColl is an error collector for tests.
+var testErrColl = agdtest.NewErrorCollector()
+
 // testBindConfigs is a common bind config slice for tests.  It has a single
 // config with nil TLS configuration and default addr set to
 // [localhostZeroPort].
@@ -80,7 +83,7 @@ func TestService_NonDoH(t *testing.T) {
 	c := &websvc.Config{
 		CertificateValidator: testCertValidator,
 		DNSCheck:             mockHandler,
-		ErrColl:              agdtest.NewErrorCollector(),
+		ErrColl:              testErrColl,
 		Error404:             notFoundContent,
 		ListenConfig:         netext.DefaultListenConfig(nil),
 		Logger:               testLogger,

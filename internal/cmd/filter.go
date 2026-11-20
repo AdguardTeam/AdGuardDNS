@@ -1,13 +1,8 @@
 package cmd
 
 import (
-	"fmt"
 	"math"
-	"os"
-	"path"
 
-	"github.com/AdguardTeam/AdGuardDNS/internal/agd"
-	"github.com/AdguardTeam/AdGuardDNS/internal/filter"
 	"github.com/AdguardTeam/golibs/errors"
 	"github.com/AdguardTeam/golibs/timeutil"
 	"github.com/AdguardTeam/golibs/validate"
@@ -120,6 +115,8 @@ var _ validate.Interface = (*fltRuleListCache)(nil)
 func (c *fltRuleListCache) Validate() (err error) {
 	if c == nil {
 		return errors.ErrNoValue
+	} else if !c.Enabled {
+		return nil
 	}
 
 	errs := []error{
@@ -128,23 +125,4 @@ func (c *fltRuleListCache) Validate() (err error) {
 	}
 
 	return errors.Join(errs...)
-}
-
-// createFilterCacheDirs creates all the necessary subdirectories within the
-// filter cache directory.
-func createFilterCacheDirs(cachePath string) (err error) {
-	for _, dir := range []string{
-		filter.SubDirNameCategory,
-		filter.SubDirNameHashPrefix,
-		filter.SubDirNameIndex,
-		filter.SubDirNameRuleList,
-		filter.SubDirNameSafeSearch,
-	} {
-		err = os.MkdirAll(path.Join(cachePath, dir), agd.PermDirDefault)
-		if err != nil {
-			return fmt.Errorf("creating dir %s: %v", dir, err)
-		}
-	}
-
-	return nil
 }

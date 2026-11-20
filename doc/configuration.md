@@ -179,7 +179,7 @@ The `quic` object has the following properties:
 
     **Example:** `true`.
 
-- <a href="#ratelimit-quic-max_streams_per_peer" id="ratelimit-quic-max_streams_per_peer" name="ratelimit-quic-max_streams_per_peer">`max_streams_per_peer`</a>: The maximum number of concurrent streams that a peer is allowed to open.
+- <a href="#ratelimit-quic-max_streams_per_peer" id="ratelimit-quic-max_streams_per_peer" name="ratelimit-quic-max_streams_per_peer">`max_streams_per_peer`</a>: The maximum number of concurrent streams that a peer is allowed to open. Ignored if [`enabled`](#ratelimit-quic-enabled) is `false`.
 
     **Example:** `1000`.
 
@@ -191,7 +191,7 @@ The `tcp` object has the following properties:
 
     **Example:** `true`.
 
-- <a href="#ratelimit-tcp-max_pipeline_count" id="ratelimit-tcp-max_pipeline_count" name="ratelimit-tcp-max_pipeline_count">`max_pipeline_count`</a>: The maximum number of simultaneously processing TCP messages per one connection.
+- <a href="#ratelimit-tcp-max_pipeline_count" id="ratelimit-tcp-max_pipeline_count" name="ratelimit-tcp-max_pipeline_count">`max_pipeline_count`</a>: The maximum number of simultaneously processing TCP messages per one connection. Ignored if [`enabled`](#ratelimit-tcp-enabled) is `false`.
 
     **Example:** `1000`.
 
@@ -213,9 +213,9 @@ The `cache` object has the following properties:
 
 - <a href="#cache-ttl_override" id="cache-ttl_override" name="cache-ttl_override">`ttl_override`</a>: The object describes cache TTL override mechanics. It has the following properties:
 
-    - <a href="cache-ttl_override-enabled">`enabled`</a>: If true, the TTL overrides are enabled.
+    - <a href="#cache-ttl_override-enabled" id="cache-ttl_override-enabled" name="cache-ttl_override-enabled">`enabled`</a>: If true, the TTL overrides are enabled.
 
-    - <a href="cache-ttl_override-min">`min`</a>: The minimum duration for TTL for cache items of both caches, with and without ECS support. The recommended value is `60s`.
+    - <a href="#cache-ttl_override-min" id="cache-ttl_override-min" name="cache-ttl_override-min">`min`</a>: The minimum duration for TTL for cache items of both caches, with and without ECS support. The recommended value is `60s`. Ignored if [`enabled`](#cache-ttl_override-enabled) is `false`.
 
     **Property example:**
 
@@ -528,6 +528,8 @@ The optional `web` object has the following properties:
 
 ## <a href="#safe_browsing" id="safe_browsing" name="safe_browsing">Safe browsing</a>
 
+This section is required when [`FILTERING_ENABLED`][env-FILTERING_ENABLED] is set to `1`. When it is set to `0`, this section is optional and ignored.
+
 The `safe_browsing` object has the following properties:
 
 - <a href="#safe_browsing-block_host" id="safe_browsing-block_host" name="safe_browsing-block_host">`block_host`</a>: The host with which to respond to any requests that match the filter.
@@ -556,13 +558,19 @@ The `safe_browsing` object has the following properties:
 
     **Example:** `1m`.
 
+[env-FILTERING_ENABLED]: environment.md#FILTERING_ENABLED
+
 ## <a href="#adult_blocking" id="adult_blocking" name="adult_blocking">Adult-content blocking</a>
 
 The `adult_blocking` object has the same properties as the [`safe_browsing`](#safe_browsing) one above.
 
+This section is required when [`FILTERING_ENABLED`][env-FILTERING_ENABLED] is set to `1`. When it is set to `0`, this section is optional and ignored.
+
 ## <a href="#filters" id="filters" name="filters">Filter Lists</a>
 
 **TODO(a.garipov):**  Add the timeout for the blocked-service index refresh. It is currently hardcoded to 3 minutes.
+
+This section is required when [`FILTERING_ENABLED`][env-FILTERING_ENABLED] is set to `1`. When it is set to `0`, this section is optional and ignored.
 
 The `filters` object has the following properties:
 
@@ -598,13 +606,13 @@ The `filters` object has the following properties:
 
     **Example:** `256MB`.
 
-- <a href="#filters-rule_list_cache" id="filters-rule_list_cache" name="filters-rule_list_cache">`rule_list_cache`</a>: Rule lists cache settings. It has the following properties:
+- <a href="#filters-rule_list_cache" id="filters-rule_list_cache" name="filters-rule_list_cache">`rule_list_cache`</a>: Rule lists cache settings. Those settings are shared for blocked service and domain filters cache. It has the following properties:
 
     - <a href="#filters-rule_list_cache-enabled" id="filters-rule_list_cache-enabled" name="filters-rule_list_cache-enabled">`enabled`</a>: If true, use the rule-list filtering result cache. This cache is not used for users' custom rules.
 
         **Example:** `true`.
 
-    - <a href="#filters-rule_list_cache-size" id="filters-rule_list_cache-size" name="filters-rule_list_cache-size">`rule_list_cache-size`</a>: The size of the LRU cache of the rule-list filtering results.  It must be positive and less than or equal to max integer value.
+    - <a href="#filters-rule_list_cache-size" id="filters-rule_list_cache-size" name="filters-rule_list_cache-size">`size`</a>: The size of the cache of the rule-list filtering results.  It must be positive and less than or equal to max integer value. Ignored if [`enabled`](#filters-rule_list_cache-enabled) is `false`.
 
         **Example:** `10000`.
 
@@ -632,7 +640,7 @@ The items of the `filtering_groups` array have the following properties:
 
         **Example:** `true`.
 
-    - <a href="#fg-*-rl-ids" id="fg-*-rl-ids" name="fg-*-rl-ids">`ids`</a>: The array of rule-list IDs used in this filtering group.
+    - <a href="#fg-*-rl-ids" id="fg-*-rl-ids" name="fg-*-rl-ids">`ids`</a>: The array of rule-list IDs used in this filtering group. Ignored if [`enabled`](#fg-*-rl-enabled) is `false`.
 
         **Example:** `[adguard_dns_default]`.
 
@@ -748,7 +756,7 @@ The DDR configuration object. Many of these data duplicate data from objects in 
 
     **Example:** `true`.
 
-- <a href="#sg-*-ddr-device_records" id="sg-*-ddr-device_records" name="sg-*-ddr-device_records">`device_records`</a>: The device ID wildcard to record template mapping. The keys should generally be kept in sync with the [`device_id_wildcards`](#sg-*-tls-device_id_wildcards) field of the `tls` object.
+- <a href="#sg-*-ddr-device_records" id="sg-*-ddr-device_records" name="sg-*-ddr-device_records">`device_records`</a>: The device ID wildcard to record template mapping. The keys should generally be kept in sync with the [`device_id_wildcards`](#sg-*-tls-device_id_wildcards) field of the `tls` object. Ignored if [`enabled`](#sg-*-ddr-enabled) is `false`.
 
     The values have the following properties:
 
@@ -788,8 +796,7 @@ The DDR configuration object. Many of these data duplicate data from objects in 
               - '2001::5678'
     ```
 
-- <a href="#sg-*-ddr-public_records" id="sg-*-ddr-public_records" name="sg-*-ddr-public_records">`public_records`</a>: The public domain name to DDR record template mapping. The format of the values is the same as in the [`device_records`](#sg-*-ddr-device_records)
-    above.
+- <a href="#sg-*-ddr-public_records" id="sg-*-ddr-public_records" name="sg-*-ddr-public_records">`public_records`</a>: The public domain name to DDR record template mapping. The format of the values is the same as in the [`device_records`](#sg-*-ddr-device_records) above. Ignored if [`enabled`](#sg-*-ddr-enabled) is `false`.
 
 ### <a href="#server_groups-*-tls" id="server_groups-*-tls" name="server_groups-*-tls">TLS</a>
 

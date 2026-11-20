@@ -158,7 +158,7 @@ func TestService_ServeHTTP_wellKnown(t *testing.T) {
 	c := &websvc.Config{
 		CertificateValidator: cv,
 		DNSCheck:             http.NotFoundHandler(),
-		ErrColl:              agdtest.NewErrorCollector(),
+		ErrColl:              testErrColl,
 		LinkedIP: &websvc.LinkedIPServer{
 			TargetURL: targetURL,
 		},

@@ -73,7 +73,7 @@ func (c *webConfig) toInternal(
 	ctx context.Context,
 	envs *environment,
 	dnsCk dnscheck.Interface,
-	errColl errcoll.Interface,
+	errColl errcoll.InterfaceHTTP,
 	baseLogger *slog.Logger,
 	tlsMgr tlsconfig.Manager,
 	mtrc websvc.Metrics,

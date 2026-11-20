@@ -7,6 +7,10 @@ The format is **not** based on [Keep a Changelog][kec], since the project **does
 [kec]: https://keepachangelog.com/en/1.0.0/
 [sem]: https://semver.org/spec/v2.0.0.html
 
+## AGDNS-4622 / Build 1267
+
+- The new environment variable `FILTERING_ENABLED` has been added.
+
 ## AGDNS-4520 / Build 1244
 
 - The `RATELIMIT_ALLOWLIST_TYPE` environment variable now supports a new `off` value.

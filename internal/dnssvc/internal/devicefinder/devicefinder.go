@@ -109,6 +109,20 @@ func (f *Default) Find(
 		return f.authenticatedResult(ctx, srvReqInfo, r)
 	}
 
+	// NOTE:  For account-wide addresses, any non-OK result is deliberately
+	// replaced with partial data to prevent DDR for account IPs.  This is safe,
+	// because the lookup methods of [profiledb.Interface] only return
+	// [ErrProfileNotFound] or [ErrDeviceNotFound] errors, which are filtered
+	// out before this point.  The only genuine errors that may reach this point
+	// are the rare automatic-device creation failures from
+	// [Default.deviceByExtID], and they are ignored in favor of the account-IP
+	// behavior.
+	if f.profileDB.IsAccountIP(ctx, laddr.Addr()) {
+		return &agd.DeviceResultPartialData{
+			IsAccountIP: true,
+		}
+	}
+
 	return r
 }
 
