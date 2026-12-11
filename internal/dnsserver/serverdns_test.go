@@ -78,6 +78,8 @@ func TestServerDNS_StartShutdown(t *testing.T) {
 }
 
 func TestServerDNS_integration_query(t *testing.T) {
+	const ednsUDPSize = uint16(2000)
+
 	testCases := []struct {
 		handler          dnsserver.Handler
 		req              *dns.Msg
@@ -120,7 +122,7 @@ func TestServerDNS_integration_query(t *testing.T) {
 			dns.ClassINET,
 			dnsservertest.SectionExtra{dnsservertest.NewOPT(
 				false,
-				2000,
+				ednsUDPSize,
 				&dns.EDNS0_EXPIRE{Code: dns.EDNS0EXPIRE, Expire: 1},
 				&dns.EDNS0_LOCAL{Code: dns.EDNS0LOCALSTART, Data: []byte{1, 2, 3}},
 			)},
@@ -129,6 +131,7 @@ func TestServerDNS_integration_query(t *testing.T) {
 		wantMsg: func(t *testing.T, m *dns.Msg) {
 			opt := m.IsEdns0()
 			require.NotNil(t, opt)
+			assert.Equal(t, ednsUDPSize, opt.UDPSize())
 			require.Len(t, opt.Option, 1)
 			require.Equal(t, uint16(dns.EDNS0EXPIRE), opt.Option[0].Option())
 		},

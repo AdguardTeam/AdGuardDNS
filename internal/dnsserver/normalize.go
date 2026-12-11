@@ -40,7 +40,6 @@ func normalize(network Network, proto Protocol, req, resp *dns.Msg, maxMsgSize u
 		respOpt.Hdr.Name = "."
 		respOpt.Hdr.Rrtype = dns.TypeOPT
 		respOpt.SetVersion(0)
-		respOpt.SetUDPSize(ednsUDPSize)
 
 		// OPT record allows storing additional info in the TTL field:
 		// https://datatracker.ietf.org/doc/html/rfc6891#section-6.1.3
@@ -63,6 +62,7 @@ func normalize(network Network, proto Protocol, req, resp *dns.Msg, maxMsgSize u
 		}
 		resp.Extra = append(resp.Extra, respOpt)
 	}
+	respOpt.SetUDPSize(ednsUDPSize)
 
 	// Make sure that we don't send messages larger than the protocol supports.
 	truncate(resp, maxDNSSize(network, ednsUDPSize, maxMsgSize))
